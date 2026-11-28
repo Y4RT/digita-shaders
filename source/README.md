@@ -1,3 +1,14 @@
+# DIGITA 0.9.27 (gloss no longer fades / cuts off when looking down)
+
+Shader change: REBUILD THE GTSHADER BUNDLE in Unity (Assets/Editor/BuildGTShaderBundle.cs <- UnityEditorScript/BuildGTShaderBundle.cs.txt,
+GT Shader > Build Bundle, copy gtshader into BepInEx\plugins\GTShaderMod\). The DLL only changes its version number.
+- The reflection was fully on only until you looked ~53 degrees down and was gone by ~80, which made a visible ring around your
+  feet. It now only fades in the last few degrees before straight down.
+- Where a reflection ray finds nothing on screen (always the case looking down - the reflected sky/ceiling is behind you), the
+  fallback colour now includes the average colour of what is on screen, so it matches the parts that do have a reflection.
+- The strength no longer drops as sharply between "reflection found" and "not found".
+- The silhouette mask is softer, so flat floors seen at a steep angle don't get a jagged cut-off line.
+
 # DIGITA 0.9.26 (resize without scaling text)
 
 0.9.26: dragging the bottom-right corner now changes the panel WIDTH (left/right, 320-1200 px) and HEIGHT (up/down) and never scales the text, so a wider panel gives long labels more room. The "Menu size" slider is gone. Saved as UI > Panel Width / Panel Height.

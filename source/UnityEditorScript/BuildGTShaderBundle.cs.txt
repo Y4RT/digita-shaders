@@ -332,7 +332,7 @@ public static class BuildGTShaderBundle
 
                     // 1 on flat/smooth surfaces, 0 on silhouette edges.
                     float curv = max(length(p - 0.5 * (pl + pr)), length(p - 0.5 * (pd + pu)));
-                    float edge = saturate(1.0 - curv / (dist * 0.02 + 0.05)) * fx;
+                    float edge = smoothstep(0.0, 1.0, saturate(1.0 - curv / (dist * 0.04 + 0.12))) * fx;
 
                     float lum = dot(col, float3(0.299, 0.587, 0.114));
                     float lit = 0.35 + 0.65 * smoothstep(0.03, 0.4, lum);
@@ -383,6 +383,11 @@ public static class BuildGTShaderBundle
                                 float3 env = lerp(_DG_FogColor.rgb * 0.35, _DG_SkyColor.rgb * 0.9, horizon);
                                 env += _DG_SunColor.rgb * pow(saturate(dot(R, L)), 800.0) * 8.0;
                                 env *= 0.45 + 0.55 * lit;
+                                float3 sceneAvg = (SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, float2(0.3, 0.55)).rgb
+                                                 + SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, float2(0.7, 0.55)).rgb
+                                                 + SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, float2(0.5, 0.45)).rgb
+                                                 + SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, float2(0.5, 0.7)).rgb) * 0.25;
+                                env = lerp(env, sceneAvg * 0.9, 0.5);
 
                                 // Schlick Fresnel: modest head-on, nearly total at glancing angles (glass/mirror)
                                 float sGl = saturate(k * 0.5);
@@ -395,18 +400,18 @@ public static class BuildGTShaderBundle
                                 float hitW = 0.0;
                                 float hb = 0.0;
                                 float rv = dot(R, V);
-                                if (ssrSteps > 0 && Fm * edge > 0.015 && rv < 0.92)
+                                if (ssrSteps > 0 && Fm * edge > 0.015 && rv < 0.995)
                                 {
                                     int st = (nr.y > 0.5) ? ssrSteps : max(ssrSteps / 2, 4);   // walls get fewer steps
                                     int rf = (ssrSteps >= 16) ? 4 : 2;
                                     ssr = TraceReflection(uv, p, R, nr, camPos, dist, env, st, rf, ssrSteps >= 16, hitW);
                                     // Fade the traced result out smoothly as the view gets close to straight down,
                                     // so there is no visible ring around the player's feet
-                                    hb = 1.0 - smoothstep(0.6, 0.92, rv);
+                                    hb = 1.0 - smoothstep(0.85, 1.0, rv);
                                     ssr = lerp(env, ssr, hb);
                                 }
 
-                                float w = saturate(Fm * lerp(0.4, 1.0, hitW * hb)) * edge;
+                                float w = saturate(Fm * lerp(0.7, 1.0, hitW * hb)) * edge;
                                 float3 mirrorCol = lerp(col * (1.0 - 0.12 * sGl * edge), ssr, w);
                                 col = lerp(col + addOld * (1.0 - mir), mirrorCol, saturate(mir * 1.5));
                             }
@@ -437,10 +442,10 @@ public static class BuildGTShaderBundle
                             float hitP = 0.0;
                             float hbP = 0.0;
                             float rvP = dot(Rp, V);
-                            if (ssrSteps > 0 && Fp * pm > 0.015 && rvP < 0.92)
+                            if (ssrSteps > 0 && Fp * pm > 0.015 && rvP < 0.995)
                             {
                                 refP = TraceReflection(uv, p, Rp, upN, camPos, dist, envP, ssrSteps, (ssrSteps >= 16) ? 4 : 2, ssrSteps >= 16, hitP);
-                                hbP = 1.0 - smoothstep(0.6, 0.92, rvP);
+                                hbP = 1.0 - smoothstep(0.85, 1.0, rvP);
                                 refP = lerp(envP, refP, hbP);
                             }
 
