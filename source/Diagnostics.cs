@@ -7,8 +7,6 @@ using UnityEngine.Rendering.Universal;
 
 namespace GTShaderMod
 {
-    // Writes the game's graphics setup to BepInEx/LogOutput.log (lines start with [Diag])
-    // so we can see why some effects don't show up.
     public partial class Plugin
     {
         bool diagDone;
@@ -22,7 +20,6 @@ namespace GTShaderMod
             }
         }
 
-        // One line saying whether depth of field is really running, and if not, why (shown under the DOF settings and in the log)
         internal string DofStatus()
         {
             try
@@ -108,7 +105,6 @@ namespace GTShaderMod
 
                 D($"Fog: on={RenderSettings.fog} mode={RenderSettings.fogMode} density={RenderSettings.fogDensity}");
 
-                // Most-used shaders in the current scene
                 var counts = new Dictionary<Shader, int>();
                 var sample = new Dictionary<Shader, Material>();
                 foreach (var r in FindObjectsByType<Renderer>(FindObjectsSortMode.None))

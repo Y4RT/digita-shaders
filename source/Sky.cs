@@ -9,14 +9,6 @@ using UnityEngine.Rendering.Universal;
 
 namespace GTShaderMod
 {
-    // Sky tab: replaces the game's sky with a built-in sky style or your own 360 image, and adds sun rays.
-    //
-    // The sky is drawn by its own small pass that runs BEFORE transparent objects, so the game's clouds, rain and the
-    // DIGITA storm still draw on top of it. If the game draws its own sky late and covers ours, switch "Sky layer" to
-    // "On top": the world pass then replaces the sky after everything (clouds get covered too).
-    //
-    // Custom skies: put .png or .jpg files in BepInEx\plugins\GTShaderMod\skies\. Use equirectangular / 360 panorama
-    // images (twice as wide as tall, e.g. 4096x2048). Pick "Custom image" and use < > to choose a file.
     public partial class Plugin
     {
         internal ConfigEntry<int> skyStyle, skyLayer;
@@ -30,7 +22,7 @@ namespace GTShaderMod
 
         internal static readonly string[] SkyStyleNames = { "Game sky", "Clear day", "Sunset", "Night", "Aurora", "Overcast", "Space", "Sakura", "Custom image" };
         const int SkyCustom = 8;
-        // average colour of each style, used for gloss/puddle reflections so they match the new sky
+
         static readonly Color[] SkyAvg =
         {
             Color.clear, new Color(0.45f, 0.62f, 0.9f), new Color(0.85f, 0.45f, 0.4f), new Color(0.05f, 0.07f, 0.14f),
@@ -91,7 +83,6 @@ namespace GTShaderMod
 
         bool SkyShaderReady => bundledSkyShader != null && worldFxReady;
 
-        // Second full-screen pass, before transparents, writing only where there is sky
         void SetupSkyPass(Type ftype)
         {
             if (skyFeature != null || bundledSkyShader == null || rendererData == null || ftype == null) return;
@@ -117,7 +108,6 @@ namespace GTShaderMod
             catch (Exception e) { Logger.LogError("Sky: " + (e.InnerException ?? e).Message); }
         }
 
-        // ---------------- custom images ----------------
         void RefreshSkyFiles()
         {
             skyFiles.Clear();
@@ -140,7 +130,6 @@ namespace GTShaderMod
         static MethodInfo loadImageMethod;
         static bool loadImageResolved;
 
-        // ImageConversion.LoadImage, found by reflection so the mod still builds without that module referenced
         static bool LoadImageInto(Texture2D tex, byte[] data)
         {
             if (!loadImageResolved)
@@ -168,7 +157,7 @@ namespace GTShaderMod
             {
                 if (!File.Exists(path)) { skyImageStatus = "File not found: " + want; return; }
                 if (IsVideoExt(Path.GetExtension(path).ToLowerInvariant())) { StartSkyVideo(path, want); return; }
-                var tex = new Texture2D(2, 2, TextureFormat.RGBA32, false);   // no mipmaps = no seam where the image wraps
+                var tex = new Texture2D(2, 2, TextureFormat.RGBA32, false);
                 byte[] bytes = File.ReadAllBytes(path);
                 if (!LoadImageInto(tex, bytes)) { Destroy(tex); skyImageStatus = "Couldn't read " + want + " (PNG, APNG, JPG or a video)"; return; }
                 bool animated = IndexOf(bytes, new byte[] { (byte)'a', (byte)'c', (byte)'T', (byte)'L' }) > 0;
@@ -185,18 +174,12 @@ namespace GTShaderMod
             catch (Exception e) { skyImageStatus = "Error loading " + want + ": " + e.Message; Logger.LogWarning("Sky: " + skyImageStatus); }
         }
 
-
-        // ---------------- video skies ----------------
-        // Uses Unity's VideoPlayer, found by reflection (UnityEngine.VideoModule), so the mod still builds without that
-        // module referenced. The video is muted, loops, and plays into a RenderTexture that the sky shader samples like
-        // a 360 image. Use an equirectangular (2:1) .mp4 (H.264) or .webm.
         Component skyVideo;
         RenderTexture skyVideoRT;
         string skyVideoName = "";
         float skyVideoStart;
         bool skyVideoPlaying;
 
-        // position of pat within the first 4 KB of data (the APNG "acTL" chunk sits right after the header), or -1
         static int IndexOf(byte[] data, byte[] pat)
         {
             int end = Math.Min(data.Length, 4096) - pat.Length;
@@ -221,13 +204,13 @@ namespace GTShaderMod
                 DontDestroyOnLoad(go);
                 var vp = go.AddComponent(vt);
                 bool ok = SetMember(vp, "playOnAwake", false);
-                ok &= SetMember(vp, "source", 1);                       // VideoSource.Url
+                ok &= SetMember(vp, "source", 1);
                 ok &= SetMember(vp, "url", new Uri(path).AbsoluteUri);
                 ok &= SetMember(vp, "isLooping", true);
-                SetMember(vp, "audioOutputMode", 0);                    // muted
+                SetMember(vp, "audioOutputMode", 0);
                 SetMember(vp, "skipOnDrop", true);
-                SetMember(vp, "aspectRatio", 5);                        // Stretch: fill the whole texture
-                SetMember(vp, "renderMode", 2);                         // RenderTexture
+                SetMember(vp, "aspectRatio", 5);
+                SetMember(vp, "renderMode", 2);
                 if (!ok) { Destroy(go); skyImageStatus = "Video player settings not found in this Unity version."; return; }
                 skyVideo = vp;
                 skyVideoName = name;
@@ -240,7 +223,6 @@ namespace GTShaderMod
             catch (Exception e) { StopSkyVideo(); skyImageStatus = "Video error: " + (e.InnerException ?? e).Message; Logger.LogWarning("Sky: " + skyImageStatus); }
         }
 
-        // per frame while a video sky is selected: waits for the video to be ready, then points it at a RenderTexture
         void UpdateSkyVideo()
         {
             if (skyVideo == null || skyVideoPlaying) return;
@@ -286,20 +268,18 @@ namespace GTShaderMod
                 Color sum = Color.black; int n = 0;
                 for (int y = 1; y < 8; y++)
                     for (int x = 0; x < 16; x++)
-                    { sum += t.GetPixelBilinear((x + 0.5f) / 16f, 0.5f + y / 16f); n++; }   // upper half (the sky part)
+                    { sum += t.GetPixelBilinear((x + 0.5f) / 16f, 0.5f + y / 16f); n++; }
                 return sum / n;
             }
             catch { return new Color(0.5f, 0.6f, 0.8f); }
         }
 
-        // ---------------- per frame (called from UpdateWorldFx) ----------------
-        // Returns true if the world pass is needed for the sky or the sun rays.
         bool UpdateSkyFx(bool master, Color sunCol, Vector3 sunDir, ref Color reflSky)
         {
             int style = Mathf.Clamp(skyStyle.Value, 0, SkyStyleNames.Length - 1);
             bool skyOn = master && style > 0;
             if (skyOn) { EnsureSkyTexture(); UpdateSkyVideo(); }
-            else if (skyVideo != null) StopSkyVideo();   // sky switched off: stop decoding the video
+            else if (skyVideo != null) StopSkyVideo();
             if (style == SkyCustom && ActiveSkyTex == null) skyOn = false;
             bool early = skyOn && skyLayer.Value == 0 && skyFeature != null;
             bool late = skyOn && !early;
@@ -307,7 +287,7 @@ namespace GTShaderMod
             bool dbg = master && skyDebug.Value;
 
             if (early != skyFeatureOn && skyFeature != null) { skyFeatureOn = early; skyFeature.SetActive(early); }
-            UpdateGameSkyHide(((skyOn && skyHideGame.Value) || dbg) && bundledSkyShader != null);   // dbg: the mask can only see sky once the game's dome (which writes depth) is hidden   // old bundle: never hide, or the sky would go black
+            UpdateGameSkyHide(((skyOn && skyHideGame.Value) || dbg) && bundledSkyShader != null);
 
             var skyP = new Vector4(skyOn ? style : 0f, skyBrightness.Value, skyRotation.Value * Mathf.Deg2Rad, Mathf.Clamp01(skyBlend.Value));
             Color tint = skyTint.Value;
@@ -335,11 +315,6 @@ namespace GTShaderMod
             return late || rays || dbg;
         }
 
-        // ---------------- hiding the game's own sky ----------------
-        // Gorilla Tag draws its sky as objects (domes/spheres), not as a Unity skybox, and those cover the sky we draw.
-        // While a sky style is on, big renderers whose name, material or shader contains one of the "Hide Names" words
-        // are switched off; they are switched back on when you go back to "Game sky" or turn this off.
-        // Only objects at least MinSkySize across count, so small map pieces (e.g. platforms in Sky Jungle) are never hidden.
         const float MinSkySize = 150f;
         readonly List<Renderer> hiddenSky = new List<Renderer>();
         readonly HashSet<Renderer> hiddenSkySet = new HashSet<Renderer>();
@@ -363,9 +338,9 @@ namespace GTShaderMod
             float t = Time.unscaledTime;
             if (!skyRescanNow && t < nextSkyScan) return;
             skyRescanNow = false;
-            nextSkyScan = t + 2f;   // new map zones load their own sky, and the game may switch ours back on
+            nextSkyScan = t + 2f;
 
-            if (RefreshHideLists()) RestoreGameSky();   // a list changed: start over
+            if (RefreshHideLists()) RestoreGameSky();
 
             var cam = PlayerCamera();
             bool haveCam = cam != null;
@@ -383,7 +358,6 @@ namespace GTShaderMod
                 bool around = haveCam && AroundCamera(b, size, cp);
                 if (smallObj)
                 {
-                    // small objects only count when they surround you AND are drawn as background (the classic sky sphere that follows your head)
                     if (!around) continue;
                     var m0 = r.sharedMaterial;
                     if (m0 == null || m0.renderQueue > 1000) continue;
@@ -400,8 +374,6 @@ namespace GTShaderMod
             }
         }
 
-
-        // Re-reads the Hide Names / Hide Objects / Keep Objects settings. Returns true when one changed.
         bool RefreshHideLists()
         {
             if (hideWordsSrc == skyHideNames.Value && hideObjSrc == skyHideObjects.Value && keepObjSrc == skyKeepObjects.Value) return false;
@@ -420,11 +392,10 @@ namespace GTShaderMod
             return true;
         }
 
-        // Why this renderer would be hidden as game sky (null = leave it alone). Shared by the hider and the diagnostics.
         string SkyHideReason(Renderer r, Bounds b, float size, bool smallObj, bool haveCam, Vector3 cp)
         {
             string lname = r.name.ToLowerInvariant();
-            if (lname.StartsWith("gtshadermod")) return null;   // our own weather/clouds
+            if (lname.StartsWith("gtshadermod")) return null;
             if (keepObjSet.Contains(lname)) return null;
             if (hideObjSet.Contains(lname)) return "on your hide list";
             if (!smallObj && size >= MinSkySize && hideWords.Length > 0 && IsSkyObject(r)) return "name/material says sky";
@@ -432,11 +403,8 @@ namespace GTShaderMod
             return null;
         }
 
-        // ---- finding a sky dome without relying on its name ----
-        // A sky dome is: huge, roughly round (not a flat ground plane), the player is inside it, nothing can collide with it,
-        // and it is seen from the inside (inside-out mesh, front faces culled, flipped scale or drawn as background).
-        const float ListedMinSize = 60f;       // objects on your hide list must be at least this big (so a small "Cube" is never hit by name)
-        const float AutoMinSize = 200f;        // auto-detected domes must be at least this big
+        const float ListedMinSize = 60f;
+        const float AutoMinSize = 200f;
         HashSet<string> hideObjSet = new HashSet<string>(), keepObjSet = new HashSet<string>();
         string hideObjSrc, keepObjSrc;
         readonly Dictionary<int, bool> inwardCache = new Dictionary<int, bool>();
@@ -467,27 +435,26 @@ namespace GTShaderMod
         bool LooksLikeSkyDome(Renderer r, Bounds b, float size, Vector3 camPos)
         {
             if (size < 3f) return false;
-            if (!AroundCamera(b, size, camPos)) return false;                      // the player must be inside it
-            if (r.GetComponent<Collider>() != null) return false;                  // map pieces have colliders, the sky doesn't
-            if (IsBackgroundQueue(r)) return true;                                 // drawn as background around you: the classic sky sphere, any size
+            if (!AroundCamera(b, size, camPos)) return false;
+            if (r.GetComponent<Collider>() != null) return false;
+            if (IsBackgroundQueue(r)) return true;
 
             if (size < AutoMinSize) return false;
             Vector3 e = b.size;
-            if (Mathf.Min(e.x, Mathf.Min(e.y, e.z)) < size * 0.2f) return false;   // flat ground / long thin things aren't a dome
+            if (Mathf.Min(e.x, Mathf.Min(e.y, e.z)) < size * 0.2f) return false;
 
             Vector3 sc = r.transform.lossyScale;
-            if (sc.x * sc.y * sc.z < 0f) return true;                              // flipped inside-out
+            if (sc.x * sc.y * sc.z < 0f) return true;
             foreach (var m in r.sharedMaterials)
             {
                 if (m == null) continue;
-                if (m.HasProperty("_Cull") && Mathf.Approximately(m.GetFloat("_Cull"), 1f)) return true;   // front faces culled = seen from inside
+                if (m.HasProperty("_Cull") && Mathf.Approximately(m.GetFloat("_Cull"), 1f)) return true;
                 string sn = m.shader != null ? m.shader.name.ToLowerInvariant() : "";
                 if (sn.Contains("skybox") || sn.Contains("panorama") || sn.Contains("cubemap") || sn.Contains("horizon")) return true;
             }
             return MeshFacesInward(r, b.center);
         }
 
-        // true when most of the mesh's surface faces its own centre (needs a readable mesh)
         bool MeshFacesInward(Renderer r, Vector3 center)
         {
             int id = r.GetInstanceID();
@@ -520,7 +487,6 @@ namespace GTShaderMod
             return res;
         }
 
-        // ---- the Scan list in the Sky tab ----
         class SkyCand { public Renderer r; public string name, info; public bool around; public float size; }
         readonly List<SkyCand> skyCands = new List<SkyCand>();
 
@@ -542,7 +508,7 @@ namespace GTShaderMod
                 float size = Mathf.Max(b.size.x, Mathf.Max(b.size.y, b.size.z));
                 bool around = cam != null && AroundCamera(b, size, cp);
                 bool bg = IsBackgroundQueue(r);
-                // big things, anything drawn as background, and anything (3 m+) that surrounds you
+
                 if (!(size >= ListedMinSize || bg || (around && size >= 3f))) continue;
                 var m = r.sharedMaterial;
                 bool col = r.GetComponent<Collider>() != null;
@@ -552,7 +518,7 @@ namespace GTShaderMod
                     info = $"{size:0} m  ·  {(around ? "around you" : "nearby")}  ·  {(col ? "has collider" : "no collider")}  ·  {(bg ? "BACKGROUND queue  ·  " : "")}{(m != null && m.shader != null ? m.shader.name : "?")}"
                 });
             }
-            // most likely sky first: background queue, around you, no collider; then by size
+
             int Key(SkyCand x) => (x.info.Contains("BACKGROUND") ? 4 : 0) + (x.around ? 2 : 0) + (x.info.Contains("no collider") ? 1 : 0);
             skyCands.Sort((x, y) => { int kx = Key(x), ky = Key(y); return kx != ky ? ky.CompareTo(kx) : y.size.CompareTo(x.size); });
             if (skyCands.Count > 15) skyCands.RemoveRange(15, skyCands.Count - 15);
@@ -562,7 +528,6 @@ namespace GTShaderMod
             foreach (var c in skyCands) Logger.LogInfo($"[SkyScan] '{c.name}'  {c.info}");
         }
 
-        // Hide or show every object with this name from now on (remembered in the .cfg)
         void ToggleSkyObject(string name, bool currentlyHidden)
         {
             var hide = ParseNames(skyHideObjects.Value);
@@ -604,7 +569,6 @@ namespace GTShaderMod
             hiddenSkyNames.Clear();
         }
 
-        // Diagnostics: what the bundle holds, whether the sky pass exists, and how this map draws its sky
         void DiagSky(Action<string> D)
         {
             RefreshHideLists();
@@ -641,8 +605,6 @@ namespace GTShaderMod
             var sb = RenderSettings.skybox;
             D("RenderSettings.skybox: " + (sb != null ? $"'{sb.name}' shader '{(sb.shader != null ? sb.shader.name : "?")}'" : "none"));
 
-            // Sky domes: very big renderers around the camera. If the map has one that writes depth, the depth-based sky
-            // detection can't see the sky (the 'Show sky mask' debug view shows this).
             var cam = PlayerCamera();
             Vector3 cp = cam != null ? cam.transform.position : Vector3.zero;
             int found = 0;
@@ -659,7 +621,6 @@ namespace GTShaderMod
             }
             if (found == 0) D("Big objects: none (the sky is probably drawn as a skybox)");
 
-            // Cameras: a game can draw its sky with a separate camera
             foreach (var c in Camera.allCameras)
             {
                 if (c == null) continue;
@@ -667,7 +628,6 @@ namespace GTShaderMod
             }
             D($"Ambient: mode={RenderSettings.ambientMode} sun='{(RenderSettings.sun != null ? RenderSettings.sun.name : "none")}'");
 
-            // Everything that surrounds you or is drawn as background, of ANY size (a sky sphere that follows your head is small)
             int near = 0;
             foreach (var r in FindObjectsByType<Renderer>(FindObjectsSortMode.None))
             {
@@ -695,7 +655,6 @@ namespace GTShaderMod
             m.SetVector(idSunDir, sunDir);
         }
 
-        // ---------------- menu ----------------
         void DrawSky()
         {
             Section("Sky");
@@ -719,7 +678,7 @@ namespace GTShaderMod
                 {
                     PlaySfx(Sfx.Click);
                     RefreshSkyFiles();
-                    skyTexName = "\0";   // reload even if the name didn't change
+                    skyTexName = "\0";
                     applyPending = true;
                 }
                 GUILayout.Label("Put 360 panorama images (.png .apng .jpg) or videos (.mp4 H.264, .webm), 2:1 like 4096x2048, in BepInEx\\plugins\\GTShaderMod\\skies", sMuted);
@@ -777,7 +736,6 @@ namespace GTShaderMod
         GUIStyle sPick;
         int sPickTheme = -1;
 
-        // "<  value  >" row. Returns true when an arrow was pressed; dir is -1 or +1.
         bool Picker(string label, string value, out int dir)
         {
             dir = 0;

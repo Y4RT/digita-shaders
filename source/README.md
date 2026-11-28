@@ -90,7 +90,7 @@ Needs the NEW gtshader from 0.9.14+ (the sky is never hidden with an old one, so
 If the sky / sun rays do nothing, the game is almost always still loading an OLD gtshader:
  1. Unity: replace Assets/Editor/BuildGTShaderBundle.cs with UnityEditorScript/BuildGTShaderBundle.cs.txt (renamed to .cs).
  2. GT Shader > Build Bundle. The Console must end with "[GT Shader] Built: ...". A red "[GT Shader] ... has errors"
-    means nothing was built - send me the red lines.
+    means nothing was built.
  3. Copy GTShaderBuild\gtshader over BepInEx\plugins\GTShaderMod\gtshader (check the file's date changed).
  4. In game: Sky tab should NOT say "Needs the updated 'gtshader' file". Camera tab > Run diagnostics writes the list
     of shaders in your gtshader ("gtshader contains shaders: ...") - it must include Hidden/DIGITA/Sky.
@@ -106,7 +106,7 @@ New Sky tab.
 - Custom image: put 360 panorama .png/.jpg files (2:1, e.g. 4096x2048, often called "equirectangular" or "HDRI preview")
   in BepInEx\plugins\GTShaderMod\skies\ (the folder is created on first launch), press "Refresh image list", pick with < >.
 - Sky layer: "Behind" draws the new sky before clouds/rain, so the storm still shows in front of it. If the sky doesn't
-  change at all, set it to "On top" (then clouds are covered). If neither works, send me the log.
+  change at all, set it to "On top" (then clouds are covered).
 - Sun rays: light shafts that stream through gaps in trees, buildings and dark clouds when you look toward the sun.
   Intensity, Length, Ray color. Fewer samples at the VR performance level.
 The sky and rays are shaders, so REBUILD THE GTSHADER BUNDLE in Unity (same steps as 0.9.13; the script now also makes
@@ -259,7 +259,7 @@ IMPORTANT - your gtshader file is out of date (the boot log said "world shader: 
 Gloss, fog, puddles and AO all live in that shader, so none of them work until you rebuild it:
  1. In your Unity 6000.2.9f1 project, replace Assets/Editor/BuildGTShaderBundle.cs with
     UnityEditorScript/BuildGTShaderBundle.cs.txt (rename it to .cs).
- 2. Menu: GT Shader > Build Bundle. If the Console shows red errors, send them to me.
+ 2. Menu: GT Shader > Build Bundle. Check the Console for red errors.
  3. Copy the new gtshader (Unity project\GTShaderBuild\gtshader) over the old one in
     Gorilla Tag\BepInEx\plugins\GTShaderMod\
  4. Launch. Menu > World tab should say "World shader: ready".

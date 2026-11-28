@@ -2,10 +2,6 @@ using UnityEngine;
 
 namespace GTShaderMod
 {
-    // ============================================================
-    //  MENU THEME - change these values to restyle the whole menu.
-    //  Colors are hex codes, like on a website.
-    // ============================================================
     internal static class Theme
     {
         public struct Def
@@ -15,7 +11,6 @@ namespace GTShaderMod
             { Name = n; Bg = bg; Panel = panel; Hover = hover; Track = track; Accent = accent; AccentDim = accentDim; Text = text; Muted = muted; OnAccent = onAccent; }
         }
 
-        // Add your own theme by copying a line here (colors are hex codes like on a website).
         public static readonly Def[] All =
         {
             new Def("Cyan",    "#07090D", "#0F141B", "#18202B", "#1E2733", "#00E5FF", "#0A5C66", "#E6EDF3", "#6E7B8B", "#041014"),
@@ -30,9 +25,9 @@ namespace GTShaderMod
 
         public static Color Background, Panel, PanelHover, Track, Accent, AccentDim, Text, TextMuted, TextOnAccent;
 
-        public static string FontName = "Segoe UI";       // any font installed on Windows
+        public static string FontName = "Segoe UI";
         public static int FontSize = 13;
-        public static int Radius = 8;                      // corner roundness
+        public static int Radius = 8;
 
         public static string CurrentName = "Cyan";
 
@@ -46,8 +41,6 @@ namespace GTShaderMod
             Accent = Hex(d.Accent); AccentDim = Hex(d.AccentDim); Text = Hex(d.Text);
             TextMuted = Hex(d.Muted); TextOnAccent = Hex(d.OnAccent);
         }
-
-        // ------------------------------------------------------------
 
         public static Color Hex(string hex)
         {
@@ -65,7 +58,6 @@ namespace GTShaderMod
             };
         }
 
-        // Rounded rectangle with optional 1px edge, used as a 9-sliced GUI background
         public static Texture2D Rounded(Color fill, Color edge, int r)
         {
             r = Mathf.Max(2, r);
@@ -85,7 +77,6 @@ namespace GTShaderMod
             return t;
         }
 
-        // Thin horizontal bar centered in a 14px tall texture (slider track)
         public static Texture2D TrackTex(Color c)
         {
             const int w = 12, h = 14;

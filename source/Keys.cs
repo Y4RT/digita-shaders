@@ -3,12 +3,10 @@ using UnityEngine;
 
 namespace GTShaderMod
 {
-    // Keyboard/mouse input that tries BepInEx's input wrapper first, then Unity's old Input.
-    // If one of them isn't available in the game, it is skipped after the first failure.
     internal static class Keys
     {
         static bool bepinexBroken, legacyBroken;
-        public static bool Typing;   // true while a menu text box has focus: game/mod hotkeys are ignored
+        public static bool Typing;
 
         public static bool Down(KeyCode k)
         {

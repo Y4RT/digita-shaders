@@ -9,16 +9,13 @@ using UnityEngine.SceneManagement;
 
 namespace GTShaderMod
 {
-    // Visual-only mod: post-processing, fog, weather particles and surface gloss.
-    // It doesn't touch gameplay, movement or networking.
     [BepInPlugin(GUID, "Digita", VERSION)]
     public partial class Plugin : BaseUnityPlugin
     {
         public const string GUID = "com.yourname.gtshadermod";
         public const string VERSION = "0.9.27";
-        public const string MODNAME = "DIGITA"; // name shown on the loading screen and menu
+        public const string MODNAME = "DIGITA";
 
-        // ---------------- Settings ----------------
         internal ConfigEntry<bool> enabledCfg;
         internal ConfigEntry<KeyboardShortcut> menuKey;
         internal ConfigEntry<bool> showHint;
@@ -44,7 +41,6 @@ namespace GTShaderMod
 
         readonly List<ConfigEntryBase> allEntries = new List<ConfigEntryBase>();
 
-        // ---------------- Post-processing ----------------
         GameObject volumeObject;
         Volume volume;
         Bloom bloom;
@@ -68,8 +64,6 @@ namespace GTShaderMod
             return e;
         }
 
-        // Boot trail: each line is written to disk immediately, so if the game crashes the LAST line
-        // in BepInEx\GTShaderMod_boot.log shows what it was doing.
         static string crumbPath;
         static readonly System.Collections.Generic.HashSet<string> crumbSeen = new System.Collections.Generic.HashSet<string>();
         static void Crumb(string msg)
@@ -90,7 +84,7 @@ namespace GTShaderMod
         void Awake()
         {
             Crumb("Awake start (v" + VERSION + ")");
-            Config.SaveOnConfigSet = false; // don't write the file on every slider movement
+            Config.SaveOnConfigSet = false;
 
             enabledCfg          = B("General", "Enabled", true, "Turn the shader on or off");
             menuKey             = B("General", "Menu Key", new KeyboardShortcut(KeyCode.Tab), "Key that opens/closes the menu");
@@ -155,9 +149,9 @@ namespace GTShaderMod
             Config.Save();
             Config.SettingChanged += (_, args) =>
             {
-                if (applyingPreset) return;   // a preset is being applied; it calls ApplyAll once at the end
+                if (applyingPreset) return;
                 if (args.ChangedSetting != null && !keepOnReset.Contains(args.ChangedSetting)) presetDirty = true;
-                applyPending = true;   // applied once per frame in Update (dragging a slider fires many events per frame)
+                applyPending = true;
             };
             SceneManager.sceneLoaded += OnSceneLoaded;
 
@@ -177,7 +171,7 @@ namespace GTShaderMod
 
         void ApplyAll()
         {
-            CrumbOnce("ApplyAll: stream");  ApplyStream();   // first: it decides PerfLevelNow for the effects below
+            CrumbOnce("ApplyAll: stream");  ApplyStream();
             CrumbOnce("ApplyAll: bundle");  ApplyBundle();
             CrumbOnce("ApplyAll: postfx");  ApplyPostFX();
             CrumbOnce("ApplyAll: quality"); ApplyQuality();
@@ -190,13 +184,12 @@ namespace GTShaderMod
 
         void OnSceneLoaded(Scene scene, LoadSceneMode mode)
         {
-            fogApplied = false;   // new scene brings its own fog settings
-            skyRescanNow = true;  // new scene may bring its own sky objects
+            fogApplied = false;
+            skyRescanNow = true;
             ApplyFog();
             glossDirty = true;
         }
 
-        // ---------------- Post-processing ----------------
         void CreateVolume()
         {
             volumeObject = new GameObject("GTShaderMod_Volume");
@@ -220,7 +213,6 @@ namespace GTShaderMod
             volume.profile = profile;
         }
 
-        // Sets a post-processing parameter by name if this game's URP has it (older versions don't)
         static void OverrideVol(object vol, string field, object value)
         {
             try
@@ -254,7 +246,7 @@ namespace GTShaderMod
 
             colorAdjustments.contrast.Override(contrast.Value);
             colorAdjustments.hueShift.Override(hueShift.Value);
-            ApplyStormGrade();   // exposure, saturation, colour filter (+ storm darkness / lightning flash on top)
+            ApplyStormGrade();
 
             whiteBalance.temperature.Override(temperature.Value);
             whiteBalance.tint.Override(wbTint.Value);
@@ -284,7 +276,6 @@ namespace GTShaderMod
             splitToning.balance.Override(splitBalance.Value);
         }
 
-        // ---------------- Fog ----------------
         bool fogApplied, origFog;
         Color origFogColor;
         float origFogDensity;
@@ -318,8 +309,6 @@ namespace GTShaderMod
             }
         }
 
-        // ---------------- Glossiness ----------------
-        // Raises the smoothness of materials that have a smoothness property.
         readonly Dictionary<Material, KeyValuePair<string, float>> glossOriginals = new Dictionary<Material, KeyValuePair<string, float>>();
         readonly HashSet<Material> noGlossProperty = new HashSet<Material>();
         bool glossDirty;
@@ -327,8 +316,6 @@ namespace GTShaderMod
 
         void ApplyGloss()
         {
-            // The world shader already does gloss for every surface, so editing every material (and scanning the
-            // whole scene every few seconds, which causes frame hitches) is only needed as a fallback.
             bool on = enabledCfg.Value && glossEnabled.Value && !worldFxReady;
 
             if (on)
@@ -355,8 +342,6 @@ namespace GTShaderMod
             }
         }
 
-        // ---------------- Loop ----------------
-        // Update/OnGUI are timed with a stopwatch so the performance test can tell how much CPU time the mod itself uses
         void Update()
         {
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -395,7 +380,7 @@ namespace GTShaderMod
             }
             if (glossEnabled.Value && t >= nextGlossRescan)
             {
-                nextGlossRescan = t + 10f; // pick up newly loaded map pieces
+                nextGlossRescan = t + 10f;
                 glossDirty = true;
             }
 
@@ -410,13 +395,9 @@ namespace GTShaderMod
 
             if (enabledCfg.Value && fogEnabled.Value && !worldFxReady && legacyFog.Value &&
                 (!RenderSettings.fog || !Mathf.Approximately(RenderSettings.fogDensity, fogDensity.Value)))
-                ApplyFog(); // the map changed fog, put ours back
+                ApplyFog();
         }
 
-        // Gorilla Tag has no post-processing volumes of its own, so its cameras can be set to
-        // only update the volume stack "via scripting" - the stack then freezes on whatever
-        // values it had at startup and slider changes never reach the screen. Force it to
-        // refresh every frame, and refresh it right now.
         bool loggedVolumeMode, camsWereOn, camReflectionResolved;
         System.Reflection.PropertyInfo volModeProp;
         System.Reflection.MethodInfo volUpdateMethod;
@@ -434,12 +415,6 @@ namespace GTShaderMod
             if (volModeProp == null || !volModeProp.CanWrite) Logger.LogWarning("Volume update mode property not found");
         }
 
-        // Gorilla Tag has no post-processing volumes of its own, so its cameras can be set to
-        // only update the volume stack "via scripting" - the stack then freezes on whatever
-        // values it had at startup and slider changes never reach the screen. While the shader is
-        // ON we force EveryFrame; while it is OFF we put every camera back exactly how the game had it,
-        // so "off" costs nothing. Called once a second and after every settings change; the
-        // expensive reflection work only happens the first time a camera is seen.
         void SetupCameras()
         {
             if (volumeObject == null) return;
@@ -460,16 +435,14 @@ namespace GTShaderMod
                 int id = cam.GetInstanceID();
 
                 if (!origPostFx.ContainsKey(id)) origPostFx[id] = data.renderPostProcessing;
-                data.renderPostProcessing = true;           // cheap: re-assert every time in case the game resets it
+                data.renderPostProcessing = true;
                 data.volumeLayerMask |= ourLayerBit;
 
-                // Depth of field reads the camera depth texture, which this game's URP setup may not produce on its own
-                // (the fog/gloss/AO pass asks for it, but only while it is running). Ask for it whenever DOF is on.
                 if (!origDepthOpt.ContainsKey(id)) origDepthOpt[id] = data.requiresDepthOption;
                 if (dofEnabled.Value && PerfLevelNow < 2) data.requiresDepthOption = CameraOverrideOption.On;
                 else data.requiresDepthOption = origDepthOpt[id];
 
-                if (camConfigured.Contains(id)) continue;   // the rest only needs doing once per camera
+                if (camConfigured.Contains(id)) continue;
                 camConfigured.Add(id);
                 try
                 {
@@ -491,7 +464,6 @@ namespace GTShaderMod
             loggedVolumeMode = true;
         }
 
-        // Shader switched off: give every camera back its original post-processing settings
         void RestoreCameras()
         {
             camsWereOn = false;

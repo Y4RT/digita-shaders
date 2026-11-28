@@ -6,9 +6,6 @@ using UnityEngine.Rendering.Universal;
 
 namespace GTShaderMod
 {
-    // Freecam for previewing the shader: a separate camera that draws to the PC monitor
-    // while your gorilla (and the headset view) stay where they are.
-    // Only works while you're NOT in a room, e.g. in the stump before joining.
     public partial class Plugin
     {
         internal ConfigEntry<KeyboardShortcut> freecamKey;
@@ -46,7 +43,7 @@ namespace GTShaderMod
             if (t >= nextRoomCheck)
             {
                 nextRoomCheck = t + 0.5f;
-                roomBlocked = RoomCheck.InRoom() != false; // unknown counts as "in a room"
+                roomBlocked = RoomCheck.InRoom() != false;
                 if (freecamOn && roomBlocked)
                 {
                     SetFreecam(false);
@@ -57,7 +54,6 @@ namespace GTShaderMod
             if (Keys.Down(freecamKey.Value.MainKey)) SetFreecam(!freecamOn);
             if (!freecamOn || freecam == null) return;
 
-            // Look: hold right mouse button and move the mouse
             if (Keys.MouseHeld(1))
             {
                 Vector3 m = Keys.MousePos();
@@ -75,7 +71,6 @@ namespace GTShaderMod
             var tr = freecam.transform;
             tr.rotation = Quaternion.Euler(pitch, yaw, 0f);
 
-            // Move: WASD, E/Space up, Q/Ctrl down, Shift fast, Alt slow
             Vector3 move = Vector3.zero;
             if (Keys.Held(KeyCode.W)) move += tr.forward;
             if (Keys.Held(KeyCode.S)) move -= tr.forward;
@@ -125,7 +120,7 @@ namespace GTShaderMod
                 }
 
                 freecam.fieldOfView = 80f;
-                freecam.stereoTargetEye = StereoTargetEyeMask.None; // monitor only, not the headset
+                freecam.stereoTargetEye = StereoTargetEyeMask.None;
                 freecam.targetTexture = null;
 
                 var data = freecam.GetUniversalAdditionalCameraData();
@@ -153,12 +148,9 @@ namespace GTShaderMod
             return null;
         }
 
-        // Camera that weather and effects should follow
         Camera ViewCamera() => freecamOn && freecam != null ? freecam : PlayerCamera();
     }
 
-    // Finds out if the player is in a multiplayer room, without a hard dependency on the
-    // game's networking DLLs. Returns null if it can't tell.
     internal static class RoomCheck
     {
         static PropertyInfo photonInRoom;
@@ -168,7 +160,7 @@ namespace GTShaderMod
 
         public static bool? InRoom()
         {
-            if (netSystemType == null && photonInRoom == null) Search(); // retry until the game's code is loaded
+            if (netSystemType == null && photonInRoom == null) Search();
 
             try
             {

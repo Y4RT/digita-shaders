@@ -5,41 +5,37 @@ using UnityEngine;
 
 namespace GTShaderMod
 {
-    // On-screen menu (shows on the PC monitor window, not inside the VR headset).
-    // A floating sidebar that slides out from the left edge. Top-left has three dots like a Mac window
-    // (red = close, yellow = shader on/off, green = save). Every tab has its own coloured dot.
     public partial class Plugin
     {
-        float SideW => panelW > 0f ? Mathf.Clamp(panelW, 320f, 1200f) : 420f;   // sidebar width (text size never changes, only the room)
+        float SideW => panelW > 0f ? Mathf.Clamp(panelW, 320f, 1200f) : 420f;
         float panelW, dragW0;
-        const float SideMargin = 12f;     // gap between the sidebar and the screen edge
+        const float SideMargin = 12f;
         const float NavRowH = 30f;
 
         internal ConfigEntry<int> themeIndex;
         internal ConfigEntry<bool> showFps;
         internal ConfigEntry<float> uiScale, panelXCfg, panelYCfg, panelHCfg, panelWCfg;
-        float panelH, dragH0;   // panel height in screen pixels (0 = full height)
-        float panelX, panelY, uiScaleLive = 1f;       // screen pixels / scale while dragging; saved to the .cfg when you let go
+        float panelH, dragH0;
+        float panelX, panelY, uiScaleLive = 1f;
         bool panelDragging, panelResizing;
         Vector2 dragMouse0, rawMouse; float dragX0, dragY0, dragScale0;
-        float UiS => 1f;   // text and controls are never scaled; resizing changes the panel width/height instead
-        internal ConfigEntry<float> windowOpacity, animSpeed, dragSmooth;   // dragSmooth is unused now, kept so old config files still load
+        float UiS => 1f;
+        internal ConfigEntry<float> windowOpacity, animSpeed, dragSmooth;
 
         bool menuOpen;
-        Rect windowRect;                  // not used for drawing any more; Presets.cs still pokes its height
+        Rect windowRect;
         int tab, pendingTab = -1;
         readonly string[] tabs = { "Effects", "Color", "Weather", "Sky", "World", "Camera", "Presets", "UI" };
         Color[] tabColors;
 
-        float menuAnim;                   // 0 = closed, 1 = open (smoothed)
+        float menuAnim;
         Vector2 scroll;
         float contentH, savedUntil;
-        float scrollViewH;                // visible height of the scrolling area (used to skip drawing off-screen rows)
+        float scrollViewH;
         readonly Dictionary<object, float> anim = new Dictionary<object, float>();
         readonly Dictionary<string, string> upperCache = new Dictionary<string, string>();
         readonly object freecamAnimKey = new object();
 
-        // key hint + FPS counter (text is rebuilt twice a second, not every frame)
         readonly string modLower = MODNAME.ToLowerInvariant();
         readonly string verLabel = "v" + VERSION;
         readonly StringBuilder hintSb = new StringBuilder(128);
@@ -102,7 +98,6 @@ namespace GTShaderMod
             }
         }
 
-        // Called every frame from Update(): smooths the slide in/out
         void UpdateMenuAnim()
         {
             float dt = Mathf.Min(Time.unscaledDeltaTime, 0.1f);
@@ -111,13 +106,11 @@ namespace GTShaderMod
             menuAnim = Mathf.Lerp(menuAnim, target, k);
             if (Mathf.Abs(menuAnim - target) < 0.003f) menuAnim = target;
 
-            // Esc closes the sidebar (not while typing in a text box, not during the loading screen)
             if (menuOpen && (introDone || !showIntro.Value) && Keys.Down(KeyCode.Escape)) ToggleMenu();
 
             UpdateHintText();
         }
 
-        // FPS is averaged over half a second; the hint string is only rebuilt then (or when a toggle changes)
         void UpdateHintText()
         {
             fpsAcc += Time.unscaledDeltaTime;
@@ -154,7 +147,6 @@ namespace GTShaderMod
             hintDirty = true;
         }
 
-        // Click on mouse-DOWN (feels instant, and never misses at low frame rates)
         static bool Press(Rect r)
         {
             var ev = Event.current;
@@ -162,7 +154,6 @@ namespace GTShaderMod
             return false;
         }
 
-        // Same, for controls inside the scrolling area: only when the mouse is really over the visible part
         bool PressView(Rect r)
         {
             var m = Event.current.mousePosition;
@@ -170,7 +161,6 @@ namespace GTShaderMod
             return Press(r);
         }
 
-        // True if a row inside the scrolling area is on screen (off-screen rows skip their custom drawing)
         bool Visible(Rect r) { return r.yMax >= scroll.y - 4f && r.y <= scroll.y + scrollViewH + 4f; }
 
         static string Up(string s, Dictionary<string, string> cache)
@@ -180,7 +170,6 @@ namespace GTShaderMod
             return u;
         }
 
-        // ---------------- Styles ----------------
         static RectOffset Ro(int a) => new RectOffset(a, a, a, a);
         static Color Wh(float a) => new Color(1f, 1f, 1f, a);
 
@@ -225,7 +214,6 @@ namespace GTShaderMod
             return t;
         }
 
-        // Pill-shaped texture, stretched to a fixed-size switch / swatch in a single draw
         static Texture2D MakeCapsule(int w, int h)
         {
             var t = new Texture2D(w, h, TextureFormat.RGBA32, false)
@@ -265,14 +253,14 @@ namespace GTShaderMod
 
             tabColors = new[]
             {
-                Theme.Hex("#5E5CE6"),   // Effects  - indigo
-                Theme.Hex("#FF9F0A"),   // Color    - orange
-                Theme.Hex("#64D2FF"),   // Weather  - sky blue
-                Theme.Hex("#BF5AF2"),   // Sky      - purple
-                Theme.Hex("#30D158"),   // World    - green
-                Theme.Hex("#FF375F"),   // Camera   - pink
-                Theme.Hex("#FFD60A"),   // Presets  - yellow
-                Theme.Hex("#8E8E93"),   // UI       - grey
+                Theme.Hex("#5E5CE6"),
+                Theme.Hex("#FF9F0A"),
+                Theme.Hex("#64D2FF"),
+                Theme.Hex("#BF5AF2"),
+                Theme.Hex("#30D158"),
+                Theme.Hex("#FF375F"),
+                Theme.Hex("#FFD60A"),
+                Theme.Hex("#8E8E93"),
             };
 
             var r = Theme.Radius;
@@ -280,17 +268,14 @@ namespace GTShaderMod
             var hover  = Theme.Rounded(Wh(0.15f), Color.clear, r);
             var accent = Theme.Rounded(Theme.Accent, Color.clear, r);
 
-            // sidebar panel + its soft shadow
             sSide = new GUIStyle { border = Ro(16) };
             sSide.normal.background = Theme.Rounded(Theme.Panel, Wh(0.10f), 14);
             sShadow = new GUIStyle { border = Ro(16) };
             sShadow.normal.background = Theme.Rounded(Color.black, Color.clear, 14);
 
-            // key hint (top-left pill)
             sHint = Style(Theme.Rounded(new Color(0f, 0f, 0f, 0.5f), Color.clear, r), Wh(0.9f), 12);
             sHint.padding = new RectOffset(10, 10, 6, 6);
 
-            // text
             sTitle    = Style(null, Theme.Text, 20, TextAnchor.MiddleLeft, FontStyle.Bold);
             sTitle.padding = new RectOffset(0, 0, 0, 0);
             sH1       = Style(null, Theme.Text, 22, TextAnchor.MiddleLeft, FontStyle.Bold);
@@ -313,7 +298,6 @@ namespace GTShaderMod
             sSection  = Style(null, Theme.TextMuted, 11, TextAnchor.MiddleLeft, FontStyle.Bold);
             sSection.padding = new RectOffset(2, 2, 2, 4);
 
-            // sidebar navigation rows
             sNavOn    = Style(Theme.Rounded(Wh(0.11f), Color.clear, r), Theme.Text);
             sNavHover = Style(Theme.Rounded(Wh(0.05f), Color.clear, r), Theme.Text);
             sNavText  = Style(null, Wh(0.72f) * Theme.Text, Theme.FontSize + 1);
@@ -321,13 +305,11 @@ namespace GTShaderMod
             sNavTextOn = Style(null, Theme.Text, Theme.FontSize + 1, TextAnchor.MiddleLeft, FontStyle.Bold);
             sNavTextOn.padding = new RectOffset(0, 0, 0, 0);
 
-            // segmented control text
             sSeg   = Style(null, Theme.TextMuted, 12, TextAnchor.MiddleCenter, FontStyle.Bold);
             sSeg.padding = new RectOffset(0, 0, 0, 0);
             sSegOn = Style(null, Theme.Text, 12, TextAnchor.MiddleCenter, FontStyle.Bold);
             sSegOn.padding = new RectOffset(0, 0, 0, 0);
 
-            // buttons (also used by Presets.cs)
             sButton = Style(btn, Theme.Text, 0, TextAnchor.MiddleCenter);
             sButton.hover.background = hover;
             sButton.active.background = accent;
@@ -346,7 +328,6 @@ namespace GTShaderMod
             sTagOn.padding = new RectOffset(12, 12, 3, 3);
             sTagOn.fixedHeight = 24;
 
-            // preset dropdown + text box
             sDrop = Style(Theme.Rounded(Wh(0.05f), Wh(0.09f), r), Theme.Text);
             sDrop.padding = new RectOffset(8, 8, 6, 8);
             sDrop.margin = new RectOffset(0, 0, 4, 6);
@@ -363,7 +344,6 @@ namespace GTShaderMod
             GUI.skin.settings.cursorColor = Theme.Accent;
         }
 
-        // ---------------- Small drawing helpers (all respect the current GUI.color alpha) ----------------
         void Fill(Rect r, Color c)
         {
             var old = GUI.color;
@@ -380,7 +360,6 @@ namespace GTShaderMod
             GUI.color = old;
         }
 
-        // Fully rounded bar (horizontal by default). Caps are drawn as halves so see-through colours don't double up.
         void Pill(Rect r, Color c, bool vertical = false)
         {
             if (r.width <= 0.5f || r.height <= 0.5f) return;
@@ -411,7 +390,6 @@ namespace GTShaderMod
             GUI.color = old;
         }
 
-        // Smoothly moves a stored number toward a target (used for switch knobs etc). Only steps on Repaint.
         float Anim(object key, float target, float speed = 8f)
         {
             float cur;
@@ -424,7 +402,6 @@ namespace GTShaderMod
             return cur;
         }
 
-        // ---------------- Drawing ----------------
         float SidebarX() { return Mathf.Lerp(-SideW - 30f, SideMargin, menuAnim); }
 
         void OnGUI()
@@ -436,8 +413,8 @@ namespace GTShaderMod
 
         void OnGUIInner()
         {
-            rawMouse = Event.current.mousePosition;   // screen-space GUI position (before the menu's own scaling is applied)
-            // (re)build styles when the theme changes - only on Layout so Layout and Repaint always agree
+            rawMouse = Event.current.mousePosition;
+
             if (Event.current.type == EventType.Layout && (!stylesBuilt || themeApplied != themeIndex.Value))
             {
                 CrumbOnce("OnGUI: building styles");
@@ -453,7 +430,6 @@ namespace GTShaderMod
             if (DrawIntro()) return;
             CrumbOnce("OnGUI: intro finished/skipped");
 
-            // a tab click is applied at the start of the next Layout so the controls always match
             if (Event.current.type == EventType.Layout && pendingTab >= 0)
             {
                 tab = pendingTab;
@@ -471,7 +447,6 @@ namespace GTShaderMod
             try { DrawSidebar(); } finally { GUI.matrix = om; }
         }
 
-        // Small pill on the left edge that hints "pull me out". Clickable whenever the mouse is free.
         void DrawHandle()
         {
             float vis = 1f - menuAnim;
@@ -493,7 +468,7 @@ namespace GTShaderMod
 
         void DrawHint()
         {
-            if (streamActive && streamHideOverlay.Value && !menuOpen) return;   // Stream mode: keep the pill off stream
+            if (streamActive && streamHideOverlay.Value && !menuOpen) return;
             bool status = ShowStatus || perfRunning;
             if (hintText.Length == 0 && !status) return;
             string text = hintText;
@@ -508,7 +483,7 @@ namespace GTShaderMod
                 if (hintDirty || hintSize.x <= 0f) { hintSize = sHint.CalcSize(new GUIContent(text)); hintDirty = false; }
                 size = hintSize;
             }
-            float hx = Mathf.Max(12f, (SidebarX() + SideW) * UiS + panelX + 12f);   // stay clear of the sidebar
+            float hx = Mathf.Max(12f, (SidebarX() + SideW) * UiS + panelX + 12f);
             GUI.Label(new Rect(hx, 12f, size.x, size.y), text, sHint);
         }
 
@@ -524,9 +499,9 @@ namespace GTShaderMod
             var ev = Event.current;
             float a = menuAnim;
             float s = UiS;
-            float fullH = Screen.height / s - SideMargin * 2f;                     // full-height panel, in menu units
+            float fullH = Screen.height / s - SideMargin * 2f;
             float hv = panelH > 0f ? Mathf.Clamp(panelH / s, Mathf.Min(300f, fullH), fullH) : fullH;
-            if (menuAnim >= 0.99f)   // keep the whole panel on screen vertically, and its title reachable sideways
+            if (menuAnim >= 0.99f)
             {
                 panelX = Mathf.Clamp(panelX, 100f - SideW * s - SideMargin * s, Screen.width - 100f - SideMargin * s);
                 float minY = -SideMargin * s, maxY = Screen.height - (hv + SideMargin) * s;
@@ -535,7 +510,6 @@ namespace GTShaderMod
             var rect = new Rect(SidebarX() + panelX / s, SideMargin + panelY / s, SideW, hv);
             var old = GUI.color;
 
-            // soft shadow, then the panel
             if (ev.type == EventType.Repaint)
             {
                 GUI.color = new Color(1f, 1f, 1f, 0.16f * a);
@@ -545,7 +519,6 @@ namespace GTShaderMod
             }
             GUI.color = new Color(1f, 1f, 1f, a);
 
-            // ---- traffic lights ----
             float x0 = rect.x + 22f, y0 = rect.y + 20f;
             var group = new Rect(x0 - 6f, y0 - 8f, 70f, 28f);
             bool groupHover = group.Contains(ev.mousePosition);
@@ -559,7 +532,7 @@ namespace GTShaderMod
                 if (ev.type == EventType.Repaint)
                 {
                     Color c = TrafficCols[i];
-                    if (i == 1 && !enabledCfg.Value) c = Wh(0.22f);   // yellow goes grey while the shader is off
+                    if (i == 1 && !enabledCfg.Value) c = Wh(0.22f);
                     Dot(d, c);
                     if (groupHover) GUI.Label(new Rect(d.x - 4f, d.y - 4f, 20f, 20f), TrafficGlyph[i], sGlyph);
                 }
@@ -574,7 +547,6 @@ namespace GTShaderMod
                 GUI.Label(new Rect(rect.xMax - 22f - 80f, y0 - 2f, 80f, 16f), keyLabel, sSmallR);
             }
 
-            // ---- title + preset tag ----
             GUI.Label(new Rect(rect.x + 22f, rect.y + 46f, 200f, 28f), modLower, sTitle);
             GUI.Label(new Rect(rect.x + 22f, rect.y + 74f, 200f, 14f), verLabel, sSmall);
 
@@ -585,7 +557,6 @@ namespace GTShaderMod
             GUILayout.EndHorizontal();
             GUILayout.EndArea();
 
-            // ---- drag the title area to move the panel; drag the corner grip to resize it ----
             var head = new Rect(rect.x, rect.y, rect.width, 98f);
             if (Press(head)) { panelDragging = true; dragMouse0 = rawMouse; dragX0 = panelX; dragY0 = panelY; }
             var grip = new Rect(rect.xMax - 28f, rect.yMax - 28f, 28f, 28f);
@@ -600,7 +571,7 @@ namespace GTShaderMod
                 if (ev.rawType == EventType.MouseUp) { panelResizing = false; panelHCfg.Value = panelH; panelWCfg.Value = panelW; }
                 else
                 {
-                    panelH = Mathf.Max(200f, dragH0 + (rawMouse.y - dragMouse0.y));   // up/down changes the height, left/right changes the size
+                    panelH = Mathf.Max(200f, dragH0 + (rawMouse.y - dragMouse0.y));
                     panelW = Mathf.Clamp(dragW0 + (rawMouse.x - dragMouse0.x), 320f, 1200f);
                 }
             }
@@ -611,7 +582,6 @@ namespace GTShaderMod
                 Dot(new Rect(rect.xMax - 12f, rect.yMax - 24f, 3f, 3f), Wh(0.3f));
             }
 
-            // ---- navigation: one row per tab, each with its own coloured dot ----
             float ny = rect.y + 102f;
             for (int i = 0; i < tabs.Length; i++)
                 NavRow(new Rect(rect.x + 12f, ny + i * NavRowH, rect.width - 24f, NavRowH - 2f), i);
@@ -619,7 +589,6 @@ namespace GTShaderMod
             float divY = ny + tabs.Length * NavRowH + 6f;
             if (ev.type == EventType.Repaint) Fill(new Rect(rect.x + 22f, divY, rect.width - 44f, 1f), Wh(0.08f));
 
-            // ---- scrolling content ----
             var content = new Rect(rect.x + 22f, divY + 10f, rect.width - 44f, rect.yMax - divY - 22f);
             scrollViewH = content.height;
             GUILayout.BeginArea(content);
@@ -646,7 +615,6 @@ namespace GTShaderMod
             GUILayout.EndScrollView();
             GUILayout.EndArea();
 
-            // thin scroll indicator
             float viewH = content.height;
             if (ev.type == EventType.Repaint && contentH > viewH + 1f)
             {
@@ -676,7 +644,6 @@ namespace GTShaderMod
             GUI.Label(new Rect(row.x + 36f, row.y, row.width - 44f, row.height), tabs[i], on ? sNavTextOn : sNavText);
         }
 
-        // ---------------- Tabs ----------------
         void DrawEffects()
         {
             Toggle("Shader enabled", enabledCfg);
@@ -916,14 +883,12 @@ namespace GTShaderMod
             GUILayout.Label("Change the menu key in the .cfg file (General > Menu Key).", sMuted);
         }
 
-        // ---------------- Widgets ----------------
         void Section(string title)
         {
             GUILayout.Space(14f);
             GUILayout.Label(Up(title, upperCache), sSection);
         }
 
-        // macOS style on-off switch with a label. The whole row is clickable. Returns true when clicked.
         bool Switch(string label, bool on, object key)
         {
             GUILayout.BeginHorizontal();
@@ -950,7 +915,6 @@ namespace GTShaderMod
             { e.Value = !e.Value; PlaySfx(e.Value ? Sfx.On : Sfx.Off); }
         }
 
-        // Segmented control: a few options in one rounded bar with a sliding highlight
         void Choice(string label, ConfigEntry<int> e, string[] names)
         {
             const float segW = 52f;
@@ -979,7 +943,6 @@ namespace GTShaderMod
             return Mathf.Lerp(min, max, Mathf.InverseLerp(x0, x1, mouseX));
         }
 
-        // Slim slider: filled track + round white knob (only 3 draws). The click area is taller than the knob.
         float MacSlider(Rect r, float v, float min, float max, Color fill)
         {
             int id = GUIUtility.GetControlID(FocusType.Passive);
@@ -1025,7 +988,7 @@ namespace GTShaderMod
                     }
                     break;
             }
-            return v;   // only changes while dragging, so values outside the slider range are left alone
+            return v;
         }
 
         void Slider(string label, ConfigEntry<float> e, float min, float max, string fmt = "0.00")
@@ -1039,7 +1002,7 @@ namespace GTShaderMod
             GUILayout.Label(label, sLabel, GUILayout.Width(132f));
             Rect r = GUILayoutUtility.GetRect(40f, 26f, GUILayout.ExpandWidth(true), GUILayout.Height(26f));
             float v = MacSlider(r, e.Value, min, max, fill);
-            // the number box has a fixed size, so its text only matters when drawing (saves a string per event)
+
             GUILayout.Label(Event.current.type == EventType.Repaint ? v.ToString(fmt) : "", sValue, GUILayout.Width(52f));
             GUILayout.EndHorizontal();
             if (!Mathf.Approximately(v, e.Value)) { e.Value = v; SliderTick(Mathf.InverseLerp(min, max, v)); }

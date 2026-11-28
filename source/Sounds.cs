@@ -4,7 +4,6 @@ using UnityEngine;
 
 namespace GTShaderMod
 {
-    // Menu sounds. Everything is synthesized in code at startup - no audio files needed.
     public partial class Plugin
     {
         internal ConfigEntry<bool> soundsEnabled;
@@ -33,10 +32,9 @@ namespace GTShaderMod
                 Crumb("sounds: audio source");
                 sfxSource = gameObject.AddComponent<AudioSource>();
                 sfxSource.playOnAwake = false;
-                sfxSource.spatialBlend = 0f;          // plain 2D UI sound
+                sfxSource.spatialBlend = 0f;
                 sfxSource.ignoreListenerPause = true;
 
-                // (start Hz, end Hz, seconds, volume) notes played one after another
                 Add(Sfx.Open,  N(300, 640, 0.07f, 0.9f), N(640, 960, 0.11f, 0.8f));
                 Add(Sfx.Close, N(900, 620, 0.06f, 0.8f), N(620, 280, 0.10f, 0.8f));
                 Add(Sfx.Click, N(1900, 1300, 0.035f, 0.8f));
@@ -70,8 +68,8 @@ namespace GTShaderMod
                     float t = i / (float)len;
                     float f = Mathf.Lerp(n[0], n[1], t);
                     phase += 2.0 * Mathf.PI * f / SR;
-                    float s = Mathf.Sin((float)phase) * 0.8f + Mathf.Sin((float)phase * 2f) * 0.15f;   // soft, slightly bell-like
-                    float attack = Mathf.Clamp01(i / (SR * 0.004f));                                   // no clicks at the start
+                    float s = Mathf.Sin((float)phase) * 0.8f + Mathf.Sin((float)phase * 2f) * 0.15f;
+                    float attack = Mathf.Clamp01(i / (SR * 0.004f));
                     float decay = Mathf.Pow(1f - t, 1.6f);
                     data.Add(s * attack * decay * n[3]);
                 }
@@ -91,7 +89,6 @@ namespace GTShaderMod
             sfxSource.PlayOneShot(clip, Mathf.Clamp01(soundVolume.Value));
         }
 
-        // Called while a slider is being dragged: a quiet tick whose pitch follows the value
         void SliderTick(float normalized)
         {
             float t = Time.unscaledTime;

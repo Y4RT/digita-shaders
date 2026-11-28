@@ -8,8 +8,6 @@ using UnityEngine;
 
 namespace GTShaderMod
 {
-    // Built-in looks + presets you save yourself (one small text file each in BepInEx/config/GTShaderMod_presets).
-    // The current preset shows as a tag in the menu header; click it for a dropdown.
     public partial class Plugin
     {
         internal ConfigEntry<string> activePresetName;
@@ -109,10 +107,8 @@ namespace GTShaderMod
                 fogColor.Value = new Color(0.82f, 0.86f, 0.9f); fogSky.Value = 0.7f; fogSunGlow.Value = 0.6f;
                 aoEnabled.Value = true;
             });
-
         }
 
-        // ---------------- Applying ----------------
         void ApplyBuiltinPreset(string name, Action apply)
         {
             applyingPreset = true;
@@ -159,7 +155,6 @@ namespace GTShaderMod
             PlaySfx(Sfx.Preset);
         }
 
-        // ---------------- Saving / deleting ----------------
         static string CleanName(string s)
         {
             var sb = new StringBuilder();
@@ -223,7 +218,6 @@ namespace GTShaderMod
 
         void Flash(string msg) { presetMsg = msg; presetMsgUntil = Time.unscaledTime + 3f; }
 
-        // ---------------- UI ----------------
         void DrawPresetTag()
         {
             string label = activePresetName.Value + (presetDirty ? "*" : "") + (presetDropdown ? "  ^" : "  v");
@@ -300,7 +294,7 @@ namespace GTShaderMod
             if (GUI.GetNameOfFocusedControl() == ctrl)
             {
                 typingNow = true;
-                if (esc || ev.type == EventType.MouseDown) GUI.FocusControl("");   // a click anywhere else leaves the box
+                if (esc || ev.type == EventType.MouseDown) GUI.FocusControl("");
             }
             if (Time.unscaledTime < presetMsgUntil) GUILayout.Label(presetMsg, sMuted);
         }

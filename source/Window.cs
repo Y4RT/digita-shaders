@@ -6,8 +6,6 @@ using UnityEngine;
 
 namespace GTShaderMod
 {
-    // Resizable game window (Camera tab > Window). Gorilla Tag's window has no resize border; this adds the standard
-    // Windows border and maximize button to it while the game is in WINDOWED mode. It does nothing in fullscreen.
     public partial class Plugin
     {
         internal ConfigEntry<bool> windowResizable, windowForce;
@@ -68,7 +66,7 @@ namespace GTShaderMod
         {
             try { ApplyForcedWindow(); } catch (Exception e) { windowStatus = "Failed: " + e.Message; windowForce.Value = false; return; }
             if (Time.unscaledTime < nextWindowCheck) return;
-            nextWindowCheck = Time.unscaledTime + 2f;   // also re-applies after switching fullscreen <-> windowed
+            nextWindowCheck = Time.unscaledTime + 2f;
             try
             {
                 bool want = windowResizable.Value && (Screen.fullScreenMode == FullScreenMode.Windowed || win32Forced);
@@ -98,9 +96,6 @@ namespace GTShaderMod
             catch (Exception e) { windowStatus = "Failed: " + e.Message; nextWindowCheck = Time.unscaledTime + 30f; }
         }
 
-        // The game is fullscreen by default. While "Force Windowed" is on, switch it to a window of the chosen size (once per
-        // change, so dragging the window edge isn't undone). If Unity ignores Screen.SetResolution (the game forces
-        // fullscreen), the window is turned into a normal Windows window directly instead.
         void ApplyForcedWindow()
         {
             if (windowForce.Value)

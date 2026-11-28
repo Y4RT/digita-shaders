@@ -6,17 +6,6 @@ using UnityEngine;
 
 namespace GTShaderMod
 {
-    // Stream mode (Camera tab > Stream mode, or F8).
-    //
-    // It does NOT change any of your game or graphics settings. It makes Windows give Gorilla Tag more of the PC
-    // while you share your screen, which is when Windows normally starts holding the game back:
-    //   - Process priority: Above normal or High, so the game's threads win over background apps.
-    //   - No power throttling: when you click into Discord, the game becomes a background window and Windows 11 can
-    //     put it in "efficiency mode" (slower CPU, lower clock). Stream mode opts the game out of that.
-    //   - Precise timer: asks Windows for a 1 ms timer (and opts out of Windows ignoring that request for windows
-    //     that aren't in focus), so frames are paced evenly instead of in 15 ms chunks.
-    //   - Keeps rendering at full speed when the game window isn't focused (run in background).
-    // Turning it off puts all of that back the way it was.
     public partial class Plugin
     {
         internal ConfigEntry<bool> streamEnabled, streamHideOverlay;
@@ -29,10 +18,8 @@ namespace GTShaderMod
         bool priorityOk, throttleOk, timerOk;
         int appliedPriority = -1;
 
-        // Kept so the rest of the mod builds unchanged; stream mode no longer lowers effects
         internal int PerfLevelNow => perfLevel.Value;
 
-        // ---- Windows calls ----
         [StructLayout(LayoutKind.Sequential)]
         struct PowerThrottlingState { public uint Version, ControlMask, StateMask; }
         const int ProcessPowerThrottling = 4;
@@ -56,13 +43,12 @@ namespace GTShaderMod
         {
             if (Keys.Down(streamKey.Value.MainKey))
             {
-                streamEnabled.Value = !streamEnabled.Value;   // the settings-changed event applies it next frame
+                streamEnabled.Value = !streamEnabled.Value;
                 Status(streamEnabled.Value ? "Stream mode ON" : "Stream mode off");
                 PlaySfx(streamEnabled.Value ? Sfx.On : Sfx.Off);
             }
         }
 
-        // Called from ApplyAll (after any setting changes) and once at startup
         void ApplyStream()
         {
             if (streamEnabled.Value)
@@ -106,7 +92,6 @@ namespace GTShaderMod
             catch (Exception e) { priorityOk = false; Logger.LogWarning("Could not set process priority: " + e.Message); }
         }
 
-        // on = opt the game out of efficiency mode and of timer throttling; off = let Windows decide again
         bool SetThrottle(bool on)
         {
             try
@@ -119,10 +104,9 @@ namespace GTShaderMod
                 };
                 return SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, ref st, (uint)Marshal.SizeOf(typeof(PowerThrottlingState)));
             }
-            catch { return false; }   // older Windows: nothing to opt out of
+            catch { return false; }
         }
 
-        // called from Plugin.OnApplicationQuit
         void StreamQuit()
         {
             if (streamActive) EndStream();

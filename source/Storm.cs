@@ -4,13 +4,6 @@ using UnityEngine;
 
 namespace GTShaderMod
 {
-    // Thunderstorm: heavy wind-blown rain, lightning bolts with a screen flash, delayed thunder and a darker look.
-    // Rain colour and lightning colour are settings you can change in the Weather tab.
-    //
-    // How the flash reaches the screen (so it works whatever the map uses):
-    //   1. post-processing: a short exposure + bloom spike tinted with the lightning colour (needs the 'gtshader' file)
-    //   2. fog: the fog colour flashes too (needs the world shader and fog switched on)
-    //   3. fallback: if post-processing isn't active, a full-screen tinted overlay is drawn instead
     public partial class Plugin
     {
         internal ConfigEntry<bool> stormEnabled, stormBolts, weatherSound, cloudsEnabled;
@@ -36,8 +29,6 @@ namespace GTShaderMod
             weatherVolume    = B("Storm", "Sound Volume", 0.6f, "0-1");
         }
 
-        // ---------------- What the rain is doing right now ----------------
-        // Weather.cs asks these so the storm and the normal rain switch share one rain system.
         bool RainOn { get { return enabledCfg.Value && (rainEnabled.Value || stormEnabled.Value); } }
 
         float RainAmt
@@ -50,9 +41,8 @@ namespace GTShaderMod
             }
         }
 
-        // ---------------- State ----------------
-        float stormRamp;                 // 0..1, fades in/out over a few seconds when the storm is switched
-        float flash;                     // 0..1, current lightning flash
+        float stormRamp;
+        float flash;
         float lastFlash = -1f, lastRamp = -1f;
         float nextStrike = -1f;
 
@@ -64,13 +54,11 @@ namespace GTShaderMod
 
         float curWind, nextWindSet;
 
-        // bolts
         GameObject boltRoot;
-        LineRenderer[] boltLines;        // 0 = glow, 1 = core, 2..4 = branches
+        LineRenderer[] boltLines;
         Material boltMat;
         bool boltTried, boltVisible;
 
-        // audio
         struct PendingThunder { public float at, vol, pitch, pan; public int clip; }
         readonly List<PendingThunder> pendingThunder = new List<PendingThunder>();
         AudioSource[] thunderSrc;
@@ -81,7 +69,6 @@ namespace GTShaderMod
         float rainVol;
         bool stormAudioBuilt;
 
-        // ---------------- Per-frame ----------------
         void UpdateStorm()
         {
             UpdateStormAudio();
@@ -91,26 +78,24 @@ namespace GTShaderMod
             {
                 nextStrike = -1f;
                 HideClouds();
-                return;     // nothing going on: costs next to nothing
+                return;
             }
 
             float dt = Time.unscaledDeltaTime;
             float now = Time.unscaledTime;
             stormRamp = Mathf.MoveTowards(stormRamp, on ? 1f : 0f, dt / 3f);
 
-            // ---- when to strike ----
             if (on)
             {
                 if (stormFrequency.Value < 0.01f) nextStrike = -1f;
                 else
                 {
-                    if (nextStrike < 0f) nextStrike = now + Random.Range(1.5f, 4f);   // first one soon after switching on
+                    if (nextStrike < 0f) nextStrike = now + Random.Range(1.5f, 4f);
                     if (!strikeActive && now >= nextStrike) StartStrike();
                 }
             }
             else nextStrike = -1f;
 
-            // ---- flash ----
             if (strikeActive)
             {
                 strikeT += dt;
@@ -138,8 +123,6 @@ namespace GTShaderMod
             UpdateClouds(dt);
         }
 
-        // Exposure / saturation / tint / bloom: base settings + storm darkness + lightning flash.
-        // ApplyPostFX calls this too, so a setting change in the middle of a storm doesn't undo it.
         void ApplyStormGrade()
         {
             if (colorAdjustments == null || bloom == null) return;
@@ -152,7 +135,6 @@ namespace GTShaderMod
             bloom.intensity.Override(bloomIntensity.Value + fl * 2.5f);
         }
 
-        // The lightning colour scaled so its brightest channel is 1 (so tinting never darkens the screen)
         Color LightningTint()
         {
             Color c = lightningColor.Value;
@@ -161,7 +143,6 @@ namespace GTShaderMod
             return new Color(c.r / m, c.g / m, c.b / m, 1f);
         }
 
-        // Used by the world shader update: the fog darkens during a storm and flashes with the lightning
         internal Color StormFogColor(Color c)
         {
             if (flash <= 0f && stormRamp <= 0f) return c;
@@ -170,7 +151,6 @@ namespace GTShaderMod
             return Color.Lerp(c, lightningColor.Value, Mathf.Clamp01(flash * stormBrightness.Value * 1.2f));
         }
 
-        // Fallback flash when post-processing isn't running: a tinted full-screen layer (called from OnGUI)
         void DrawStormOverlay()
         {
             if (postFxActive || flash < 0.01f || Event.current.type != EventType.Repaint) return;
@@ -181,8 +161,6 @@ namespace GTShaderMod
             GUI.color = old;
         }
 
-        // ---------------- Wind ----------------
-        // Rain is blown sideways in slow gusts while the storm is on
         void UpdateStormWind()
         {
             if (rainPS == null) return;
@@ -193,7 +171,7 @@ namespace GTShaderMod
             float w = 0f;
             if (stormRamp > 0.001f)
             {
-                float gust = Mathf.PerlinNoise(now * 0.35f, 7.3f);                    // 0..1, slow
+                float gust = Mathf.PerlinNoise(now * 0.35f, 7.3f);
                 w = stormRamp * Mathf.Lerp(1.5f, 6.5f, Mathf.Clamp01(stormIntensity.Value)) * (0.45f + gust * 1.1f);
             }
             if (Mathf.Abs(w - curWind) < 0.05f && !(w == 0f && curWind != 0f)) return;
@@ -206,18 +184,17 @@ namespace GTShaderMod
         {
             if (ps == null) return;
             var vel = ps.velocityOverLifetime;
-            vel.x = new ParticleSystem.MinMaxCurve(-1.4f - w, -0.9f - w);                 // x and z both stay TwoConstants like y
+            vel.x = new ParticleSystem.MinMaxCurve(-1.4f - w, -0.9f - w);
             vel.z = new ParticleSystem.MinMaxCurve(-0.2f - w * 0.35f, 0.2f - w * 0.35f);
         }
 
-        // ---------------- Strikes ----------------
         void StartStrike()
         {
             strikeActive = true;
             strikeT = 0f;
 
             var cam = ViewCamera();
-            bool bolt = stormBolts.Value && cam != null && Random.value < 0.6f;       // the rest are distant "sheet" lightning
+            bool bolt = stormBolts.Value && cam != null && Random.value < 0.6f;
             strikeAmp = bolt ? Random.Range(0.8f, 1f) : Random.Range(0.3f, 0.6f);
 
             pulseN = bolt ? Random.Range(2, 5) : Random.Range(1, 3);
@@ -237,7 +214,7 @@ namespace GTShaderMod
                 fwd.Normalize();
                 Vector3 dir = Quaternion.Euler(0f, bolt ? Random.Range(-75f, 75f) : Random.Range(-180f, 180f), 0f) * fwd;
                 float dist = bolt ? Random.Range(45f, 130f) : Random.Range(180f, 400f);
-                // most bolts come out of the supercell's side of the sky
+
                 if (bolt && cloudsEnabled.Value && Random.value < 0.6f)
                     dir = Quaternion.Euler(0f, cloudDirection.Value + Random.Range(-35f, 35f), 0f) * Vector3.forward;
 
@@ -256,14 +233,12 @@ namespace GTShaderMod
             nextStrike = Time.unscaledTime + mean * Random.Range(0.4f, 1.6f);
         }
 
-        // Manual test from the menu button
         internal void StrikeNow()
         {
             if (!enabledCfg.Value || strikeActive) return;
             StartStrike();
         }
 
-        // ---------------- Bolt drawing ----------------
         bool EnsureBolt()
         {
             if (boltLines != null) return true;
@@ -273,7 +248,7 @@ namespace GTShaderMod
             {
                 boltMat = MakeParticleMaterial(BoltTex(2, 32));
                 if (boltMat == null) return false;
-                if (boltMat.HasProperty("_DstBlend")) boltMat.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.One);   // additive: glows
+                if (boltMat.HasProperty("_DstBlend")) boltMat.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.One);
 
                 boltRoot = new GameObject("GTShaderMod_Lightning");
                 DontDestroyOnLoad(boltRoot);
@@ -307,7 +282,6 @@ namespace GTShaderMod
             }
         }
 
-        // Jagged line from a to b: repeatedly split every segment and push the middle sideways
         static Vector3[] Jagged(Vector3 a, Vector3 b, float disp, int iterations, Vector3 sideA, Vector3 sideB)
         {
             var pts = new List<Vector3> { a, b };
@@ -334,7 +308,7 @@ namespace GTShaderMod
             Vector3 right = Vector3.Cross(Vector3.up, dir).normalized;
             Vector3 ground = origin + dir * dist;
             Vector3 top = ground + right * Random.Range(-25f, 25f);
-            top.y = origin.y + CloudHeight - Random.Range(0f, 8f);     // starts inside the clouds
+            top.y = origin.y + CloudHeight - Random.Range(0f, 8f);
             Vector3 bot = ground + right * Random.Range(-8f, 8f);
             bot.y = origin.y + Random.Range(-12f, -3f);
 
@@ -345,7 +319,6 @@ namespace GTShaderMod
             SetLine(boltLines[0], main, coreW * 6f);
             SetLine(boltLines[1], main, coreW);
 
-            // a few side branches that fork off and fall away
             for (int k = 0; k < 3; k++)
             {
                 var lr = boltLines[2 + k];
@@ -367,7 +340,6 @@ namespace GTShaderMod
             lr.enabled = true;
         }
 
-        // Bolt brightness follows the flash; hidden again when the strike is over
         void UpdateBolt()
         {
             if (!boltVisible || boltLines == null) return;
@@ -388,7 +360,6 @@ namespace GTShaderMod
             for (int i = 2; i < boltLines.Length; i++) { boltLines[i].startColor = branch; boltLines[i].endColor = branch; }
         }
 
-        // Soft across its width, even along its length (LineRenderer stretches u along the line and v across it)
         static Texture2D BoltTex(int w, int h)
         {
             var t = new Texture2D(w, h, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
@@ -402,13 +373,8 @@ namespace GTShaderMod
             return t;
         }
 
-        // ---------------- Clouds ----------------
-        // A supercell: a dark flat base with a lowered wall cloud, a tall sunlit updraft tower, a spreading anvil and a
-        // grey rain shaft, plus a cloud deck that drifts overhead. Every cloud mass is built from many soft puffs
-        // that are lit by their position inside the mass (see Cell). Everything is laid out in "design units" and scaled by CloudScale around the
-        // player, so it looks like a huge distant storm without needing a long draw distance.
-        float CloudHeight { get { return 165f * CloudScale; } }                      // where bolts start (inside the cloud deck)
-        float CloudScale { get { return Mathf.Clamp(cloudSize.Value, 0.1f, 1f); } }   // metres per design unit
+        float CloudHeight { get { return 165f * CloudScale; } }
+        float CloudScale { get { return Mathf.Clamp(cloudSize.Value, 0.1f, 1f); } }
         GameObject cloudDeckRoot, cloudStormRoot;
         ParticleSystem cloudDeckPS, cloudStormPS, cloudGlowPS;
         Material cloudMat, glowMat;
@@ -433,11 +399,11 @@ namespace GTShaderMod
                 Crumb("storm: building clouds");
                 cloudMat = MakeParticleMaterial(CloudAtlas());
                 if (cloudMat == null) return false;
-                cloudMat.renderQueue = 2999;                                   // behind the rain
+                cloudMat.renderQueue = 2999;
                 cloudColProp = cloudMat.HasProperty("_BaseColor") ? "_BaseColor" : (cloudMat.HasProperty("_Color") ? "_Color" : null);
 
                 glowMat = MakeParticleMaterial(SoftDot(32));
-                if (glowMat != null && glowMat.HasProperty("_DstBlend")) glowMat.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.One);   // additive
+                if (glowMat != null && glowMat.HasProperty("_DstBlend")) glowMat.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.One);
 
                 cloudDeckPS = BuildCloudPS("GTShaderMod_CloudDeck", out cloudDeckRoot);
                 cloudStormPS = BuildCloudPS("GTShaderMod_Supercell", out cloudStormRoot);
@@ -458,8 +424,6 @@ namespace GTShaderMod
             }
         }
 
-        // A particle system whose particles are placed by script and never die; it lives in the local space of a root
-        // object that is anchored in the world (see UpdateClouds), so the clouds have real depth and parallax.
         ParticleSystem BuildCloudPS(string name, out GameObject go)
         {
             go = new GameObject(name);
@@ -481,7 +445,6 @@ namespace GTShaderMod
             var em = ps.emission; em.rateOverTime = 0f;
             var sh = ps.shape; sh.enabled = false;
 
-            // the texture holds 16 different puffs (4 x 4); each particle picks one at random
             var ts = ps.textureSheetAnimation;
             ts.enabled = true;
             ts.numTilesX = 4;
@@ -495,8 +458,8 @@ namespace GTShaderMod
             r.renderMode = ParticleSystemRenderMode.Billboard;
             r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             r.receiveShadows = false;
-            r.sortMode = ParticleSystemSortMode.Distance;                      // soft puffs must blend back to front
-            r.maxParticleSize = 1f;                                            // don't clamp huge clouds
+            r.sortMode = ParticleSystemSortMode.Distance;
+            r.maxParticleSize = 1f;
             r.enabled = false;
             ps.Play(false);
             return ps;
@@ -507,7 +470,7 @@ namespace GTShaderMod
             var ep = new ParticleSystem.EmitParams();
             ep.position = new Vector3(x, y, z) * CloudScale;
             ep.velocity = Vector3.zero;
-            ep.rotation = Random.Range(0f, 360f);                              // the puffs have no baked light direction, so they can be turned freely
+            ep.rotation = Random.Range(0f, 360f);
             ep.startSize = size * CloudScale;
             ep.startColor = col;
             ep.startLifetime = 1000000f;
@@ -516,9 +479,6 @@ namespace GTShaderMod
 
         static Color Shade(Color c, float k, float a) { return new Color(c.r * k, c.g * k, c.b * k, a); }
 
-        // One lumpy cloud mass (a cumulus cell): a flat, dark bottom and a domed top built from many overlapping puffs.
-        // Each puff is lit by where it sits in the mass (top = lit, bottom = shaded, edges a little lighter), so the whole
-        // thing reads as one solid 3D cloud instead of a flat picture. Smaller puffs sit on top for the cauliflower look.
         void Cell(ParticleSystem ps, System.Random rng, Vector3 c, float rx, float ry, float rz, int count,
                   float sizeMin, float sizeMax, Color dark, Color lite, float alpha)
         {
@@ -531,9 +491,9 @@ namespace GTShaderMod
                     u = new Vector3(Rn(-1f, 1f), Rn(-1f, 1f), Rn(-1f, 1f));
                     if (u.sqrMagnitude <= 1f) break;
                 }
-                if (u.y < 0f) u.y *= 0.22f;                                    // flat bottom
+                if (u.y < 0f) u.y *= 0.22f;
                 float top = Mathf.Max(u.y, 0f);
-                float size = Rn(sizeMin, sizeMax) * (1f - 0.4f * top);          // smaller puffs on top
+                float size = Rn(sizeMin, sizeMax) * (1f - 0.4f * top);
                 float rim = Mathf.Clamp01(new Vector2(u.x, u.z).magnitude);
                 float l = Mathf.Clamp01(0.32f + 0.62f * u.y + 0.12f * u.x + 0.1f * rim);
                 l = Mathf.Pow(l, 1.25f);
@@ -544,8 +504,6 @@ namespace GTShaderMod
             }
         }
 
-        // Lays out the whole storm. Storm is built toward +Z (the root is turned by "Storm direction"); +Y is up.
-        // The clouds are anchored in the world (they do not follow your head), so you can fly/climb around them.
         void FillClouds()
         {
             cloudDeckPS.Clear();
@@ -554,27 +512,26 @@ namespace GTShaderMod
             cloudBuiltPerf = pl;
             cloudBuiltColor = cloudColor.Value;
             cloudBuiltSize = cloudSize.Value;
-            float density = pl >= 2 ? 0.55f : (pl == 1 ? 0.8f : 1f);          // fewer puffs in VR
+            float density = pl >= 2 ? 0.55f : (pl == 1 ? 0.8f : 1f);
 
             var rng = new System.Random(2024);
             System.Func<float, float, float> Rn = (a, b) => a + (float)rng.NextDouble() * (b - a);
             System.Func<int, int> Cnt = k => Mathf.Max(2, Mathf.RoundToInt(k * density));
 
             Color dark = cloudColor.Value;
-            // sunlit tops: a pale version of the cloud colour, kept below the bloom threshold so they don't glare
+
             Color lite = new Color(Mathf.Min(1f, dark.r * 3.5f), Mathf.Min(1f, dark.g * 3.5f), Mathf.Min(1f, dark.b * 3.5f), 1f);
             lite = Color.Lerp(lite, Color.white, 0.5f);
             lite = new Color(lite.r * 0.62f, lite.g * 0.62f, lite.b * 0.62f, 1f);
             Color deckLite = Color.Lerp(Shade(dark, 1.9f, 1f), lite, 0.35f);
 
-            // overcast deck right over the map: separate lumpy masses with gaps and dark bottoms
             for (int i = 0; i < 16; i++)
             {
                 float ang = Rn(0f, Mathf.PI * 2f), rad = Mathf.Sqrt(Rn(0.02f, 1f)) * 520f;
                 Cell(cloudDeckPS, rng, new Vector3(Mathf.Cos(ang) * rad, Rn(145f, 185f), Mathf.Sin(ang) * rad),
                      Rn(120f, 200f), Rn(40f, 75f), Rn(120f, 200f), Cnt(9), 110f, 210f, Shade(dark, 0.7f, 1f), deckLite, 0.85f);
             }
-            // low ragged scud drifting under the deck
+
             for (int i = 0; i < 10; i++)
             {
                 float ang = Rn(0f, Mathf.PI * 2f), rad = Rn(100f, 350f);
@@ -582,7 +539,6 @@ namespace GTShaderMod
                      Rn(50f, 90f), Rn(18f, 30f), Rn(50f, 90f), Cnt(5), 45f, 90f, Shade(dark, 0.6f, 1f), Shade(dark, 1.3f, 1f), 0.55f);
             }
 
-            // a wall of cloud masses all around the horizon, so the sky is never empty
             for (int i = 0; i < 14; i++)
             {
                 float ang = Rn(0f, Mathf.PI * 2f), rad = Rn(720f, 950f);
@@ -590,14 +546,12 @@ namespace GTShaderMod
                      Rn(200f, 320f), Rn(100f, 200f), Rn(150f, 250f), Cnt(12), 140f, 260f, Shade(dark, 0.6f, 1f), deckLite, 0.7f);
             }
 
-            // dark flat base under the storm
             for (int i = 0; i < 10; i++)
                 Cell(cloudStormPS, rng, new Vector3(Rn(-380f, 380f), Rn(118f, 135f), Rn(60f, 420f)),
                      Rn(130f, 180f), Rn(28f, 40f), Rn(110f, 150f), Cnt(9), 100f, 180f, Shade(dark, 0.42f, 1f), Shade(dark, 0.85f, 1f), 0.9f);
-            // lowered wall cloud
+
             Cell(cloudStormPS, rng, new Vector3(-20f, 85f, 165f), 90f, 30f, 80f, Cnt(8), 70f, 115f, Shade(dark, 0.38f, 1f), Shade(dark, 0.75f, 1f), 0.92f);
 
-            // the updraft tower: stacked billowing masses, dark at the bottom, sunlit at the top, leaning a little
             const int levels = 10;
             for (int lv = 0; lv < levels; lv++)
             {
@@ -608,7 +562,7 @@ namespace GTShaderMod
                 Color lvLite = Color.Lerp(Shade(dark, 1.35f, 1f), lite, st);
                 Vector3 c = new Vector3(40f + t * 40f, 170f + t * 480f, 260f + t * 40f);
                 Cell(cloudStormPS, rng, c, r, r * 0.75f, r * 0.8f, Cnt(11), 100f * (0.8f + 0.5f * t), 190f * (0.8f + 0.5f * t), lvDark, lvLite, 0.92f);
-                if (lv > 0 && lv < levels - 1)                                 // side bulges, so the tower isn't a smooth column
+                if (lv > 0 && lv < levels - 1)
                 {
                     float sa = Rn(0f, Mathf.PI * 2f);
                     Vector3 cb = c + new Vector3(Mathf.Cos(sa) * r * 0.8f, Rn(-0.2f, 0.3f) * r, Mathf.Sin(sa) * r * 0.65f);
@@ -616,12 +570,10 @@ namespace GTShaderMod
                 }
             }
 
-            // the anvil: a wide flat sheet spreading out over the top
             for (int i = 0; i < 5; i++)
                 Cell(cloudStormPS, rng, new Vector3(Rn(-400f, 400f), Rn(575f, 625f), Rn(100f, 500f)),
                      Rn(180f, 280f), Rn(25f, 40f), Rn(150f, 220f), Cnt(10), 130f, 220f, Shade(dark, 0.9f, 1f), lite, 0.88f);
 
-            // grey rain shaft under the base: a faint curtain, not a solid cloud
             int n = Cnt(20);
             for (int i = 0; i < n; i++)
                 Puff(cloudStormPS, Rn(-150f, -60f), Rn(0f, 130f), Rn(150f, 220f), Rn(80f, 130f), new Color(0.5f, 0.55f, 0.62f, 0.3f));
@@ -638,8 +590,6 @@ namespace GTShaderMod
             if (Mathf.Clamp(PerfLevelNow, 0, 2) != cloudBuiltPerf || cloudColor.Value != cloudBuiltColor || cloudSize.Value != cloudBuiltSize) FillClouds();
             if (!cloudShown) { ShowClouds(true); cloudAnchorSet = false; }
 
-            // The clouds hang in the world. They only follow you very slowly once you are far from where the storm
-            // formed (so you can't walk out from under it), which keeps real parallax: move and they shift like real clouds.
             Vector3 cp = cam.transform.position;
             if (!cloudAnchorSet || (cp - cloudAnchor).sqrMagnitude > 700f * 700f) { cloudAnchor = cp; cloudAnchorSet = true; }
             float dzH = 120f * CloudScale, dzV = 60f * CloudScale;
@@ -648,12 +598,11 @@ namespace GTShaderMod
             cloudAnchor += ex * Mathf.Min(1f, dt * 0.5f);
             Vector3 p = cloudAnchor;
 
-            cloudDeckYaw += dt * 0.3f;                                         // the overhead deck drifts slowly
+            cloudDeckYaw += dt * 0.3f;
             cloudDeckRoot.transform.SetPositionAndRotation(p, Quaternion.Euler(0f, cloudDeckYaw, 0f));
             cloudStormRoot.transform.SetPositionAndRotation(p, Quaternion.Euler(0f, cloudDirection.Value + 3f * Mathf.Sin(Time.unscaledTime * 0.05f), 0f));
 
-            // the lightning lights the whole mass from inside: tinted and brightened (alpha = fade-in and density)
-            Color tint = Color.Lerp(Color.white, LightningTint(), Mathf.Clamp01(flash)) * (1f + flash * 1.2f);   // not too bright: bloom blows it out
+            Color tint = Color.Lerp(Color.white, LightningTint(), Mathf.Clamp01(flash)) * (1f + flash * 1.2f);
             tint.a = stormRamp * Mathf.Clamp01(cloudDensity.Value);
             if (cloudColProp != null) cloudMat.SetColor(cloudColProp, tint);
         }
@@ -678,7 +627,6 @@ namespace GTShaderMod
             else if (ps.isPlaying) ps.Pause(false);
         }
 
-        // A bright glow inside the clouds where the lightning is (one per flicker)
         void EmitGlow(float amp)
         {
             if (cloudGlowPS == null || !cloudShown) return;
@@ -695,15 +643,11 @@ namespace GTShaderMod
             }
         }
 
-        // For strikes without a visible bolt: somewhere inside the storm tower
         Vector3 StormGlowPos()
         {
             return cloudStormRoot.transform.TransformPoint(new Vector3(Random.Range(-150f, 150f), Random.Range(250f, 600f), Random.Range(200f, 360f)) * CloudScale);
         }
 
-        // Sixteen different puffs (4 x 4 atlas). Each is a soft, billowy blob with wispy edges, grey only, with NO baked light
-        // direction (the puffs are turned at random and always face the camera). The particle colour decides how dark or lit
-        // each one is. Density is darker in the thick core and lighter toward the thin edges.
         static Texture2D CloudAtlas()
         {
             const int N = 4, T = 128;
@@ -714,30 +658,29 @@ namespace GTShaderMod
             {
                 int ox = (tile % N) * T, oy = (tile / N) * T;
                 float off = tile * 17.3f;
-                float sx = 0.85f + 0.3f * Hash2(tile, 1, 9), sy = 0.85f + 0.3f * Hash2(tile, 2, 9);   // each tile a slightly different shape
+                float sx = 0.85f + 0.3f * Hash2(tile, 1, 9), sy = 0.85f + 0.3f * Hash2(tile, 2, 9);
                 for (int y = 0; y < T; y++)
                 for (int x = 0; x < T; x++)
                 {
                     float nx = ((x + 0.5f) / T * 2f - 1f) / sx, ny = ((y + 0.5f) / T * 2f - 1f) / sy;
                     float r = Mathf.Sqrt(nx * nx + ny * ny);
 
-                    // domain-warped billow noise: round bumps with wispy gaps
                     float wx = ValueNoise((nx + off) * 1.6f, (ny + off) * 1.6f, tile * 5 + 1) - 0.5f;
                     float wy = ValueNoise((nx + off) * 1.6f + 7.3f, (ny + off) * 1.6f + 3.1f, tile * 5 + 2) - 0.5f;
                     float bill = 0f, amp = 0.55f, fr = 2.0f;
                     for (int o = 0; o < 4; o++)
                     {
                         float v = ValueNoise((nx + off + wx * 0.8f) * fr, (ny + off + wy * 0.8f) * fr, tile * 7 + o);
-                        bill += amp * (1f - Mathf.Abs(2f * v - 1f));           // billow = rounded ridges
+                        bill += amp * (1f - Mathf.Abs(2f * v - 1f));
                         amp *= 0.5f; fr *= 2.2f;
                     }
                     bill /= 1.0f;
                     float body = 1f - Mathf.Pow(Mathf.Clamp01(r), 1.6f);
                     float d = body * 1.15f + (bill - 0.55f) * 0.9f * Mathf.Clamp01(body * 2.2f);
                     d = Mathf.Clamp01(d);
-                    float a = Mathf.SmoothStep(0.02f, 0.7f, d) * Mathf.Clamp01((1f - r) * 3.2f);   // nothing at the tile border
+                    float a = Mathf.SmoothStep(0.02f, 0.7f, d) * Mathf.Clamp01((1f - r) * 3.2f);
                     float core = Mathf.Clamp01(d);
-                    float g01 = 0.62f + 0.38f * Mathf.Pow(core, 0.7f) - 0.08f * bill;   // gentle self-shadow in the bumps, no direction
+                    float g01 = 0.62f + 0.38f * Mathf.Pow(core, 0.7f) - 0.08f * bill;
                     byte g = (byte)(Mathf.Clamp01(g01) * 255f);
                     px[(oy + y) * size + ox + x] = new Color32(g, g, g, (byte)(Mathf.Clamp01(a) * 255f));
                 }
@@ -771,16 +714,14 @@ namespace GTShaderMod
             return Mathf.Lerp(a, b, fy);
         }
 
-        // ---------------- Sound ----------------
-        // Rain and thunder are synthesized in code, like the menu sounds (no audio files).
-        const float ThunderGain = 0.4f;     // thunder loudness relative to the Sound Volume slider (lower = quieter)
+        const float ThunderGain = 0.4f;
         void QueueThunder(float dist, float amp, float pan)
         {
             if (!weatherSound.Value || weatherVolume.Value < 0.01f) return;
             if (!stormAudioBuilt) BuildStormAudio();
             if (thunderClips == null) return;
             var p = new PendingThunder();
-            p.at = Time.unscaledTime + dist / 110f;                       // speed of sound, exaggerated so it feels close
+            p.at = Time.unscaledTime + dist / 110f;
             p.vol = Mathf.Clamp01(weatherVolume.Value * ThunderGain * Mathf.Lerp(0.3f, 1f, amp));
             p.pitch = dist > 150f ? Random.Range(0.7f, 0.85f) : Random.Range(0.9f, 1.05f);
             p.pan = Mathf.Clamp(pan, -1f, 1f) * 0.8f;
@@ -791,7 +732,7 @@ namespace GTShaderMod
         void UpdateStormAudio()
         {
             bool wantRain = weatherSound.Value && RainOn && weatherVolume.Value > 0.01f;
-            if (!wantRain && rainSrc == null && pendingThunder.Count == 0) return;     // nothing built, nothing wanted
+            if (!wantRain && rainSrc == null && pendingThunder.Count == 0) return;
             if (wantRain && !stormAudioBuilt) BuildStormAudio();
 
             if (rainSrc != null)
@@ -859,7 +800,6 @@ namespace GTShaderMod
             }
         }
 
-        // A sharp crack, then low rumbles that swell and fade
         static AudioClip MakeThunder(int seed, float dur)
         {
             const int sr = 22050;
@@ -871,9 +811,9 @@ namespace GTShaderMod
             var st = new float[swells]; var sa = new float[swells]; var sw = new float[swells];
             for (int k = 0; k < swells; k++)
             {
-                st[k] = 0.15f + (float)rng.NextDouble() * dur * 0.55f;     // when
-                sa[k] = 0.35f + (float)rng.NextDouble() * 0.65f;           // how loud
-                sw[k] = 0.12f + (float)rng.NextDouble() * 0.35f;           // how long
+                st[k] = 0.15f + (float)rng.NextDouble() * dur * 0.55f;
+                sa[k] = 0.35f + (float)rng.NextDouble() * 0.65f;
+                sw[k] = 0.12f + (float)rng.NextDouble() * 0.35f;
             }
 
             float lp1 = 0f, lp2 = 0f, lp3 = 0f, peak = 0.0001f;
@@ -881,15 +821,15 @@ namespace GTShaderMod
             {
                 float t = i / (float)sr;
                 float white = (float)(rng.NextDouble() * 2.0 - 1.0);
-                lp1 += (white - lp1) * 0.035f;                             // deep rumble
+                lp1 += (white - lp1) * 0.035f;
                 lp2 += (lp1 - lp2) * 0.05f;
                 lp3 += (white - lp3) * 0.30f;
-                float hp = white - lp3;                                    // bright crack
+                float hp = white - lp3;
 
                 float swell = 0.5f;
                 for (int k = 0; k < swells; k++) { float x = (t - st[k]) / sw[k]; swell += sa[k] * Mathf.Exp(-x * x); }
                 float env = (1f - Mathf.Exp(-t * 18f)) * Mathf.Exp(-t / (dur * 0.4f));
-                float tail = Mathf.Clamp01((dur - t) / 0.4f);              // fade to silence at the very end
+                float tail = Mathf.Clamp01((dur - t) / 0.4f);
 
                 float v = (lp2 * swell * env * 12f + hp * Mathf.Exp(-t * 28f) * 0.5f) * tail;
                 d[i] = v;
@@ -903,7 +843,6 @@ namespace GTShaderMod
             return clip;
         }
 
-        // Two seconds of rain hiss that loops without a click
         static AudioClip MakeRainLoop()
         {
             const int sr = 22050;
@@ -916,7 +855,7 @@ namespace GTShaderMod
                 float white = (float)(rng.NextDouble() * 2.0 - 1.0);
                 lp += (white - lp) * 0.5f;
                 body += (white - body) * 0.12f;
-                float v = (white - lp) * 0.6f + body * 0.9f;               // bright hiss + soft body
+                float v = (white - lp) * 0.6f + body * 0.9f;
                 raw[i] = v;
                 float av = Mathf.Abs(v); if (av > peak) peak = av;
             }
@@ -924,7 +863,7 @@ namespace GTShaderMod
             float g = 0.8f / peak;
             for (int i = 0; i < n; i++)
             {
-                if (i < xf) { float w = i / (float)xf; d[i] = (raw[i] * w + raw[n + i] * (1f - w)) * g; }   // blend the tail into the start
+                if (i < xf) { float w = i / (float)xf; d[i] = (raw[i] * w + raw[n + i] * (1f - w)) * g; }
                 else d[i] = raw[i] * g;
             }
             var clip = AudioClip.Create("dg_rainloop", n, 1, sr, false);

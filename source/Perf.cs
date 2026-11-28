@@ -5,18 +5,11 @@ using UnityEngine;
 
 namespace GTShaderMod
 {
-    // Performance test (Camera tab > Performance test).
-    // It measures the frame time with your current settings, then with everything off, then turns each
-    // feature off ONE AT A TIME and measures again. The difference is what that feature costs you.
-    // Everything is put back exactly as it was when the test ends (or when you press Esc).
-    // Stand still in a normal spot while it runs - moving around changes the numbers.
     public partial class Plugin
     {
-        // Each step waits until the frame time has really settled (switching things can make the game
-        // rebuild its renderer, which stalls for a while), then uses the MEDIAN frame time so single hitches don't count.
-        const float PerfWindow = 0.5f;     // frame times are grouped in half-second windows
-        const float PerfMinTime = 2.0f;    // never decide before this many seconds
-        const float PerfMaxTime = 8.0f;    // give up waiting for it to settle after this long
+        const float PerfWindow = 0.5f;
+        const float PerfMinTime = 2.0f;
+        const float PerfMaxTime = 8.0f;
 
         class PerfFeature { public string name; public ConfigEntryBase entry; public object off; }
         class PerfResult { public string name, text; public float ms, delta; public bool skipped; }
@@ -37,7 +30,6 @@ namespace GTShaderMod
         ConfigEntryBase perfEntry;
         object perfSaved;
 
-        // CPU time spent inside this mod (measured with a stopwatch around Update and OnGUI)
         long modTicks, uiTicks;
         float modMs, uiMs, uiMsOpen;
 
@@ -75,9 +67,6 @@ namespace GTShaderMod
 
         static PerfFeature PF(ConfigEntryBase e, object off) { return new PerfFeature { entry = e, off = off }; }
 
-        // Groups are switched off one AFTER another (each row includes the ones above it). This reveals shared costs
-        // that single switches can't: e.g. fog, gloss and AO all use the same full-screen pass, so the pass only goes
-        // away once ALL of them are off.
         void BuildPerfGroups()
         {
             perfGroups = new List<PerfGroup>
@@ -101,7 +90,6 @@ namespace GTShaderMod
             ApplyAll();
         }
 
-        // Changes a setting without touching presets, then applies everything once
         void SetQuiet(ConfigEntryBase e, object v)
         {
             applyingPreset = true;
@@ -118,13 +106,13 @@ namespace GTShaderMod
             perfGroupResults.Clear();
             perfCum.Clear();
             perfHasResults = false;
-            perfTotal = perfFeatures.Count + perfGroups.Count + 3;   // your settings, everything off, each feature, each group, your settings again
+            perfTotal = perfFeatures.Count + perfGroups.Count + 3;
             perfUnstable = 0;
             perfStep = 0; perfApplied = false; perfEntry = null; perfSkipThis = false;
             perfEnabledWas = enabledCfg.Value;
-            if (!perfEnabledWas) SetQuiet(enabledCfg, true);   // test your settings as if the shader were on
+            if (!perfEnabledWas) SetQuiet(enabledCfg, true);
             perfMenuWasOpen = menuOpen;
-            if (menuOpen) ToggleMenu();                          // measure without the menu on screen
+            if (menuOpen) ToggleMenu();
             perfRunning = true;
             perfLabel = "perf test starting - stand still (Esc cancels)";
             Logger.LogInfo("Perf test started");
@@ -132,7 +120,6 @@ namespace GTShaderMod
 
         void StopPerfTest() { if (perfRunning) EndPerfTest(true); }
 
-        // Undo the change made for the previous step
         void RestorePerfChange()
         {
             if (perfEntry == null) return;
@@ -165,7 +152,7 @@ namespace GTShaderMod
             {
                 var f = perfFeatures[perfStep - 2];
                 perfCurName = f.name;
-                if (Equals(f.entry.BoxedValue, f.off)) perfSkipThis = true;   // already off, nothing to measure
+                if (Equals(f.entry.BoxedValue, f.off)) perfSkipThis = true;
                 else
                 {
                     perfEntry = f.entry; perfSaved = f.entry.BoxedValue;
@@ -221,7 +208,6 @@ namespace GTShaderMod
             if (perfStep >= perfTotal) EndPerfTest(false);
         }
 
-        // Called every frame from Update()
         void UpdatePerfTest()
         {
             if (!perfRunning) return;
@@ -243,7 +229,6 @@ namespace GTShaderMod
             perfBuf.Add(dt);
             if (perfWinT < PerfWindow) return;
 
-            // close this window: remember its median frame time
             perfBuf.Sort();
             perfMeds.Add(perfBuf[perfBuf.Count / 2] * 1000f);
             perfBuf.Clear();
@@ -254,8 +239,8 @@ namespace GTShaderMod
             float a = perfMeds[n - 1], b = perfMeds[n - 2], c = perfMeds[n - 3];
             float mn = Mathf.Min(a, Mathf.Min(b, c)), mx = Mathf.Max(a, Mathf.Max(b, c));
             float avg = (a + b + c) / 3f;
-            if (perfT >= PerfMinTime && mx <= mn * 1.10f) { FinishPerfStep(avg); return; }   // settled
-            if (perfT >= PerfMaxTime) { perfUnstable++; FinishPerfStep(avg); }               // never settled
+            if (perfT >= PerfMinTime && mx <= mn * 1.10f) { FinishPerfStep(avg); return; }
+            if (perfT >= PerfMaxTime) { perfUnstable++; FinishPerfStep(avg); }
         }
 
         void EndPerfTest(bool cancelled)
@@ -315,7 +300,6 @@ namespace GTShaderMod
             else
                 perfSummary2 = "The shader costs " + total.ToString("0.0") + " ms per frame in total, spread over many small effects (no single big one).";
 
-            // biggest group + the mod's own overhead
             PerfResult bigG = null;
             foreach (var r in perfGroupResults) if (!r.skipped && (bigG == null || r.delta > bigG.delta)) bigG = r;
             if (bigG != null && bigG.delta >= 1f)
@@ -367,7 +351,6 @@ namespace GTShaderMod
             GUI.Label(new Rect(r.xMax - 62f, r.y, 62f, r.height), res.text, sValue);
         }
 
-        // ---------------- UI (called from the Camera tab) ----------------
         void DrawPerfSection()
         {
             Section("Performance test");

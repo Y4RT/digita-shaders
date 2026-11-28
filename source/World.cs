@@ -7,30 +7,26 @@ using UnityEngine.Rendering.Universal;
 
 namespace GTShaderMod
 {
-    // Real fog, glossy reflections and ambient occlusion for every surface, drawn as one full-screen
-    // pass that reads the depth buffer (so it works no matter what shaders the map uses).
-    // Also holds the lighting and quality settings.
     public partial class Plugin
     {
-        // Fog
         internal ConfigEntry<float> fogStart, fogHeightFalloff, fogBaseHeight, fogSky, fogSunGlow;
-        // Gloss
+
         internal ConfigEntry<float> glossShine, glossFresnel, glossMirror, wetness;
         internal ConfigEntry<bool> glossDebug;
-        // Ambient occlusion
+
         internal ConfigEntry<bool> aoEnabled;
         internal ConfigEntry<float> aoAmount, aoRadius;
-        // Lighting
+
         internal ConfigEntry<bool> lightingEnabled;
         internal ConfigEntry<float> sunIntensity, ambientIntensity, shadowStrength;
         internal ConfigEntry<Color> sunTint;
-        // Quality
+
         internal ConfigEntry<bool> qualityEnabled, softShadowsCfg, hdrCfg, anisoCfg;
         internal ConfigEntry<float> renderScaleCfg, shadowDistanceCfg;
         internal ConfigEntry<int> msaaCfg;
-        // Performance: 0 = High quality, 1 = Balanced, 2 = VR 72 fps
+
         internal ConfigEntry<int> perfLevel;
-        // Extra post effects
+
         internal ConfigEntry<bool> dofEnabled, mbEnabled, splitEnabled;
         internal ConfigEntry<float> dofStart, dofEnd, dofRadius, mbIntensity, splitBalance;
         internal ConfigEntry<Color> splitShadows, splitHighlights;
@@ -98,7 +94,6 @@ namespace GTShaderMod
             splitBalance     = B("SplitToning", "Balance", 0f, "-100 to 100");
         }
 
-        // ---------------- Loading the shader and adding the pass ----------------
         void FindWorldShader()
         {
             if (shaderBundle == null) return;
@@ -217,7 +212,6 @@ namespace GTShaderMod
             foreach (var pi in t.GetProperties(f)) Logger.LogInfo($"  World prop {pi.PropertyType.Name} {pi.Name}");
         }
 
-        // ---------------- Per-frame update ----------------
         Light sunLight;
         float nextSunSearch;
 
@@ -259,18 +253,18 @@ namespace GTShaderMod
                 sunCol = sun.color * Mathf.Clamp(sun.intensity, 0.2f, 1.5f);
             }
             Color sky = Color.Lerp(RenderSettings.ambientSkyColor, new Color(0.55f, 0.7f, 0.95f), 0.5f);
-            any |= UpdateSkyFx(master, sunCol, dir, ref sky);   // sky styles + sun rays (also drives the separate sky pass)
+            any |= UpdateSkyFx(master, sunCol, dir, ref sky);
 
             if (any != worldFeatureOn) { worldFeatureOn = any; worldFeature.SetActive(any); }
             if (!any) return;
 
-            Color fc = StormFogColor(fogColor.Value);   // darkens in a storm, flashes with lightning
+            Color fc = StormFogColor(fogColor.Value);
             worldMat.SetVector(idFogColor, new Vector4(fc.r, fc.g, fc.b, 1f));
             worldMat.SetVector(idFog, new Vector4(fogDensity.Value, fogStart.Value, fogHeightFalloff.Value, fog ? 1f : 0f));
             worldMat.SetVector(idFog2, new Vector4(fogBaseHeight.Value, fogSky.Value, fogSunGlow.Value, 0f));
             worldMat.SetVector(idGloss, new Vector4(gloss ? glossiness.Value * 2f : 0f, glossShine.Value, glossFresnel.Value, ao ? aoAmount.Value : 0f));
             worldMat.SetVector(idGloss2, new Vector4(aoRadius.Value, wet ? wetness.Value : 0f, glossDebug.Value ? 1f : 0f, glossMirror.Value));
-            // x puddle amount, y reflection ray steps, z max effect distance (m), w AO samples
+
             int pl = Mathf.Clamp(PerfLevelNow, 0, 2);
             worldMat.SetVector(idPuddle, new Vector4(puddle ? puddleAmount.Value : 0f, ssrSteps[pl], maxDist[pl], aoTaps[pl]));
             worldMat.SetVector(idSunDir, new Vector4(dir.x, dir.y, dir.z, 0f));
@@ -278,7 +272,6 @@ namespace GTShaderMod
             worldMat.SetVector(idSky, new Vector4(sky.r, sky.g, sky.b, 1f));
         }
 
-        // ---------------- Lighting ----------------
         bool lightBaseSaved;
         float baseSunIntensity, baseAmbient, baseShadowStrength;
         Color baseSunColor;
@@ -319,7 +312,6 @@ namespace GTShaderMod
             }
         }
 
-        // ---------------- Quality ----------------
         readonly System.Collections.Generic.Dictionary<string, object> qualityOriginals = new System.Collections.Generic.Dictionary<string, object>();
         bool qualityApplied;
         int origAniso = -1;

@@ -7,7 +7,6 @@
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
 
-    <!-- CHANGE THIS if Gorilla Tag is installed somewhere else -->
     <GamePath>C:\Program Files (x86)\Steam\steamapps\common\Gorilla Tag</GamePath>
     <Managed>$(GamePath)\Gorilla Tag_Data\Managed</Managed>
   </PropertyGroup>
@@ -63,7 +62,6 @@
     </Reference>
   </ItemGroup>
 
-  <!-- After building, copy the DLL straight into the game's plugins folder -->
   <Target Name="CopyToPlugins" AfterTargets="Build">
     <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(GamePath)\BepInEx\plugins\GTShaderMod" />
   </Target>

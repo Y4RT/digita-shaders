@@ -4,15 +4,14 @@ using BepInEx.Configuration;
 
 namespace GTShaderMod
 {
-    // Rain and snow: particle systems that follow the player's camera.
     public partial class Plugin
     {
         ParticleSystem rainPS, rainFarPS, snowPS;
-        ParticleSystem dropFx, mistFx, flakeFx;     // splash effects, emitted by script when rain/snow hits something
+        ParticleSystem dropFx, mistFx, flakeFx;
         Material weatherMat, rainMat;
         Vector3 weatherCamPos;
         int splashFrame, splashCount;
-        int SplashMax => PerfLevelNow >= 2 ? 12 : (PerfLevelNow == 1 ? 25 : 50);   // splashes per frame
+        int SplashMax => PerfLevelNow >= 2 ? 12 : (PerfLevelNow == 1 ? 25 : 50);
         float SplashRange => PerfLevelNow >= 2 ? 10f : (PerfLevelNow == 1 ? 14f : 18f);
         float RainScale => PerfLevelNow >= 2 ? 0.4f : (PerfLevelNow == 1 ? 0.6f : 1f);
         int lastWeatherPerf = -1;
@@ -44,7 +43,6 @@ namespace GTShaderMod
             mistFx  = BuildFx("GTShaderMod_Mist", weatherMat, 400, -0.02f, ParticleSystemRenderMode.Billboard, false, true);
         }
 
-        // A particle system that only emits when the script asks it to (splashes, ripples, settling snow)
         ParticleSystem BuildFx(string name, Material mat, int max, float gravity, ParticleSystemRenderMode mode, bool slow, bool grow = false)
         {
             var go = new GameObject(name);
@@ -73,13 +71,13 @@ namespace GTShaderMod
                       new[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(0.7f, 0.35f), new GradientAlphaKey(0f, 1f) });
             col.color = g;
 
-            if (grow)       // ripples expand outwards
+            if (grow)
             {
                 var sz = ps.sizeOverLifetime;
                 sz.enabled = true;
                 sz.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.EaseInOut(0f, 0.15f, 1f, 1f));
             }
-            if (slow)       // snow puffs drift to a stop
+            if (slow)
             {
                 var lim = ps.limitVelocityOverLifetime;
                 lim.enabled = true;
@@ -99,26 +97,24 @@ namespace GTShaderMod
             return ps;
         }
 
-        // Called (via the relay below) when rain or snow particles hit a collider
         internal void OnWeatherHit(bool rain, List<ParticleCollisionEvent> evs, int n)
         {
             if (!splashEnabled.Value) return;
             CrumbOnce("first splash event");
             if (Time.frameCount != splashFrame) { splashFrame = Time.frameCount; splashCount = 0; }
             float chance = rain ? 0.5f : 0.6f;
-            Color rc = Color.Lerp(rainColor.Value, Color.white, 0.3f);   // splashes follow the rain colour
+            Color rc = Color.Lerp(rainColor.Value, Color.white, 0.3f);
 
             for (int i = 0; i < n && splashCount < SplashMax; i++)
             {
                 if (Random.value > chance) continue;
                 Vector3 pos = evs[i].intersection, nrm = evs[i].normal;
-                if ((pos - weatherCamPos).sqrMagnitude > SplashRange * SplashRange) continue;   // too far to see
+                if ((pos - weatherCamPos).sqrMagnitude > SplashRange * SplashRange) continue;
                 splashCount++;
                 var ep = new ParticleSystem.EmitParams();
 
                 if (rain)
                 {
-                    // tiny crown of droplets thrown outwards and up, then pulled down by gravity
                     if (dropFx != null)
                     {
                         int c = PerfLevelNow >= 2 ? Random.Range(1, 3) : Random.Range(2, 5);
@@ -133,7 +129,7 @@ namespace GTShaderMod
                             dropFx.Emit(ep, 1);
                         }
                     }
-                    // hard rain throws up a faint spray haze at ground level
+
                     if (mistFx != null && PerfLevelNow < 2 && nrm.y > 0.7f && Random.value < 0.12f)
                     {
                         ep.position = pos + nrm * 0.05f;
@@ -146,14 +142,13 @@ namespace GTShaderMod
                 }
                 else if (flakeFx != null)
                 {
-                    // the flake settles on the surface and melts away...
                     ep.position = pos + nrm * 0.012f;
                     ep.velocity = Vector3.zero;
                     ep.startSize = Random.Range(0.04f, 0.08f);
                     ep.startLifetime = Random.Range(2f, 4f);
                     ep.startColor = new Color(1f, 1f, 1f, 0.8f);
                     flakeFx.Emit(ep, 1);
-                    // ...and a puff of snow kicks up
+
                     int c = Random.Range(1, 3);
                     for (int k = 0; k < c; k++)
                     {
@@ -182,8 +177,7 @@ namespace GTShaderMod
             main.startLifetime = rain ? (far ? 2.2f : 1.4f) : 7f;
             main.startSpeed = 0f;
             main.gravityModifier = 0f;
-            // Rain: thin streaks with varied thickness and brightness. Near layer = brighter/thicker,
-            // far layer = fine and faint. Uniform streaks are what makes rain look fake.
+
             main.startSize = rain ? (far ? new ParticleSystem.MinMaxCurve(0.004f, 0.008f) : new ParticleSystem.MinMaxCurve(0.007f, 0.014f))
                                   : new ParticleSystem.MinMaxCurve(0.04f, 0.09f);
             if (rain)
@@ -198,12 +192,11 @@ namespace GTShaderMod
             shape.shapeType = ParticleSystemShapeType.Box;
             shape.scale = rain ? (far ? new Vector3(64f, 0.5f, 64f) : new Vector3(24f, 0.5f, 24f)) : new Vector3(30f, 0.5f, 30f);
 
-            // All three axes must use the same curve mode (TwoConstants)
             var vel = ps.velocityOverLifetime;
             vel.enabled = true;
             vel.space = ParticleSystemSimulationSpace.World;
             float side = rain ? 0.2f : 0.4f;
-            // rain falls at a slight consistent angle (wind) instead of dead straight down
+
             vel.x = rain ? new ParticleSystem.MinMaxCurve(-1.4f, -0.9f) : new ParticleSystem.MinMaxCurve(-side, side);
             vel.y = rain ? new ParticleSystem.MinMaxCurve(-15f, -10f) : new ParticleSystem.MinMaxCurve(-1.2f, -0.7f);
             vel.z = rain ? new ParticleSystem.MinMaxCurve(-0.2f, 0.2f) : new ParticleSystem.MinMaxCurve(-side, side);
@@ -232,11 +225,10 @@ namespace GTShaderMod
                 r.renderMode = ParticleSystemRenderMode.Billboard;
             }
 
-            if (far) return ps;                 // far layer is visual only: no collision, no splashes
+            if (far) return ps;
 
-            // Hit the world: die on contact and tell us where (for splashes)
             var cl = ps.collision;
-            cl.enabled = false;                 // switched on by ApplyWeather when Splashes is on
+            cl.enabled = false;
             cl.type = ParticleSystemCollisionType.World;
             cl.mode = ParticleSystemCollisionMode.Collision3D;
             cl.dampen = 1f;
@@ -244,7 +236,7 @@ namespace GTShaderMod
             cl.lifetimeLoss = 1f;
             cl.quality = ParticleSystemCollisionQuality.Low;
             cl.maxCollisionShapes = 128;
-            cl.enableDynamicColliders = false;  // ignore players and moving things
+            cl.enableDynamicColliders = false;
             cl.collidesWith = ~0;
             cl.sendCollisionMessages = true;
             go.AddComponent<WeatherCollisionRelay>().Init(this, rain);
@@ -253,7 +245,7 @@ namespace GTShaderMod
 
         void ApplyWeather()
         {
-            bool rainOn = RainOn;          // normal rain switch OR the thunderstorm (Storm.cs)
+            bool rainOn = RainOn;
             float rainAmt = RainAmt;
             SetWeather(rainPS, rainOn, rainAmt * 4000f * RainScale);
             SetWeather(rainFarPS, rainOn, rainAmt * 1800f * RainScale);
@@ -275,7 +267,6 @@ namespace GTShaderMod
             if (snowPS != null) { var c = snowPS.collision; c.enabled = splashEnabled.Value; }
         }
 
-        // Rain colour setting: near drops are brighter, far ones fainter (new drops pick it up straight away)
         void ApplyRainColor()
         {
             Color c = rainColor.Value;
@@ -346,15 +337,14 @@ namespace GTShaderMod
             return null;
         }
 
-        // A thin streak: soft across its width, tapering to nothing at both ends
         static Texture2D StreakTex(int w, int h)
         {
             var t = new Texture2D(w, h, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
             for (int y = 0; y < h; y++)
             for (int x = 0; x < w; x++)
             {
-                float u = (x + 0.5f) / w * 2f - 1f;                    // -1..1 across
-                float v = (y + 0.5f) / h;                              // 0..1 along
+                float u = (x + 0.5f) / w * 2f - 1f;
+                float v = (y + 0.5f) / h;
                 float across = Mathf.Exp(-u * u * 4f);
                 float along = Mathf.Pow(Mathf.Sin(v * Mathf.PI), 0.7f);
                 t.SetPixel(x, y, new Color(1f, 1f, 1f, across * along));
@@ -378,7 +368,6 @@ namespace GTShaderMod
         }
     }
 
-    // Sits on the rain/snow particle systems and passes collision events to the plugin
     internal class WeatherCollisionRelay : MonoBehaviour
     {
         Plugin plugin;

@@ -7,10 +7,6 @@ using UnityEngine.Rendering.Universal;
 
 namespace GTShaderMod
 {
-    // Gorilla Tag ships with URP post-processing removed (postProcessData = null and the
-    // post shaders aren't in the build). We put them back by loading URP's PostProcessData
-    // asset (with its shaders) from an AssetBundle built in the same Unity version,
-    // then plugging it into the game's renderer. After that, the Volume effects work.
     public partial class Plugin
     {
         internal ConfigEntry<bool> useBundle;
@@ -82,16 +78,13 @@ namespace GTShaderMod
             if (rendererData.postProcessData != want)
             {
                 SetPostProcessData(rendererData, want);
-                rendererData.SetDirty(); // makes URP rebuild the renderer with the new data
+                rendererData.SetDirty();
                 ForceRendererRebuild();
             }
             postFxActive = on;
             postFxStatus = on ? "active" : "off";
         }
 
-        // Puts the PostProcessData into the renderer. Tries the public property first, then any
-        // field of type PostProcessData (the private field name differs between URP versions).
-        // Returns a description of what worked, for the log.
         string SetPostProcessData(UniversalRendererData data, PostProcessData value)
         {
             const BindingFlags all = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
@@ -122,7 +115,6 @@ namespace GTShaderMod
 
             if (!ok)
             {
-                // Dump what's there so we can find the right slot
                 foreach (var f in typeof(UniversalRendererData).GetFields(all))
                     Logger.LogInfo($"  field {f.FieldType.Name} {f.Name}");
                 foreach (var p in typeof(UniversalRendererData).GetProperties(all))
@@ -131,7 +123,6 @@ namespace GTShaderMod
             return used;
         }
 
-        // Extra nudge: some URP versions only rebuild renderers when the asset is marked changed
         void ForceRendererRebuild()
         {
             try
