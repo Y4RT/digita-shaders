@@ -1,3 +1,13 @@
+# DIGITA 0.9.19 (sky not detected with "Game sky")
+
+The log showed Sky style = "Game sky". The game's sky is "Standard Sky", a 700 m dome around you that writes depth, so the
+depth-based sky mask (and sun rays) can't see any sky behind it. The mod only hid that dome when a sky style was picked.
+- The dome is now also hidden while "Debug: show sky mask" is on, so the mask works even on "Game sky".
+- Hidden sky objects are switched off every frame (the game could turn them back on between 2-second scans).
+- Diagnostics now list "Would hide as sky" lines (what the mod would hide, whatever the style) and say when the style is Game sky.
+- The Sky tab tells you when the style is Game sky.
+Rebuild the DLL only.
+
 # DIGITA 0.9.18 (small sky spheres)
 
 Many games draw the sky as a SMALL sphere that follows your head (20-50 m across, drawn first), and 0.9.17 ignored anything

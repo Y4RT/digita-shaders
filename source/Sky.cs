@@ -205,7 +205,7 @@ namespace GTShaderMod
             bool dbg = master && skyDebug.Value;
 
             if (early != skyFeatureOn && skyFeature != null) { skyFeatureOn = early; skyFeature.SetActive(early); }
-            UpdateGameSkyHide(skyOn && skyHideGame.Value && bundledSkyShader != null);   // old bundle: never hide, or the sky would go black
+            UpdateGameSkyHide(((skyOn && skyHideGame.Value) || dbg) && bundledSkyShader != null);   // dbg: the mask can only see sky once the game's dome (which writes depth) is hidden   // old bundle: never hide, or the sky would go black
 
             var skyP = new Vector4(skyOn ? style : 0f, skyBrightness.Value, skyRotation.Value * Mathf.Deg2Rad, Mathf.Clamp01(skyBlend.Value));
             Color tint = skyTint.Value;
@@ -257,27 +257,13 @@ namespace GTShaderMod
                 return;
             }
             skyHideWasOn = true;
+            for (int i = 0; i < hiddenSky.Count; i++) { var h = hiddenSky[i]; if (h != null && h.enabled) h.enabled = false; }
             float t = Time.unscaledTime;
             if (!skyRescanNow && t < nextSkyScan) return;
             skyRescanNow = false;
             nextSkyScan = t + 2f;   // new map zones load their own sky, and the game may switch ours back on
 
-            if (hideWordsSrc != skyHideNames.Value || hideObjSrc != skyHideObjects.Value || keepObjSrc != skyKeepObjects.Value)
-            {
-                hideWordsSrc = skyHideNames.Value;
-                hideObjSrc = skyHideObjects.Value;
-                keepObjSrc = skyKeepObjects.Value;
-                var w = new List<string>();
-                foreach (var part in (hideWordsSrc ?? "").Split(','))
-                {
-                    string x = part.Trim().ToLowerInvariant();
-                    if (x.Length > 0) w.Add(x);
-                }
-                hideWords = w.ToArray();
-                hideObjSet = ParseNames(hideObjSrc);
-                keepObjSet = ParseNames(keepObjSrc);
-                RestoreGameSky();   // a list changed: start over
-            }
+            if (RefreshHideLists()) RestoreGameSky();   // a list changed: start over
 
             var cam = PlayerCamera();
             bool haveCam = cam != null;
@@ -300,14 +286,7 @@ namespace GTShaderMod
                     var m0 = r.sharedMaterial;
                     if (m0 == null || m0.renderQueue > 1000) continue;
                 }
-                string lname = r.name.ToLowerInvariant();
-                if (lname.StartsWith("gtshadermod")) continue;   // our own weather/clouds
-                if (keepObjSet.Contains(lname)) continue;
-
-                string why = null;
-                if (hideObjSet.Contains(lname)) why = "on your hide list";
-                else if (!smallObj && size >= MinSkySize && hideWords.Length > 0 && IsSkyObject(r)) why = "name/material says sky";
-                else if (skyAuto.Value && haveCam && LooksLikeSkyDome(r, b, size, cp)) why = "looks like a sky dome";
+                string why = SkyHideReason(r, b, size, smallObj, haveCam, cp);
                 if (why == null) continue;
 
                 r.enabled = false;
@@ -317,6 +296,38 @@ namespace GTShaderMod
                 hiddenSkyNames.Add($"{r.name} ({(m != null ? m.name : "no material")}, {why})");
                 Logger.LogInfo($"Sky: hiding game sky object '{r.name}' size={size:0} material='{(m != null ? m.name : "?")}' because: {why}");
             }
+        }
+
+
+        // Re-reads the Hide Names / Hide Objects / Keep Objects settings. Returns true when one changed.
+        bool RefreshHideLists()
+        {
+            if (hideWordsSrc == skyHideNames.Value && hideObjSrc == skyHideObjects.Value && keepObjSrc == skyKeepObjects.Value) return false;
+            hideWordsSrc = skyHideNames.Value;
+            hideObjSrc = skyHideObjects.Value;
+            keepObjSrc = skyKeepObjects.Value;
+            var w = new List<string>();
+            foreach (var part in (hideWordsSrc ?? "").Split(','))
+            {
+                string x = part.Trim().ToLowerInvariant();
+                if (x.Length > 0) w.Add(x);
+            }
+            hideWords = w.ToArray();
+            hideObjSet = ParseNames(hideObjSrc);
+            keepObjSet = ParseNames(keepObjSrc);
+            return true;
+        }
+
+        // Why this renderer would be hidden as game sky (null = leave it alone). Shared by the hider and the diagnostics.
+        string SkyHideReason(Renderer r, Bounds b, float size, bool smallObj, bool haveCam, Vector3 cp)
+        {
+            string lname = r.name.ToLowerInvariant();
+            if (lname.StartsWith("gtshadermod")) return null;   // our own weather/clouds
+            if (keepObjSet.Contains(lname)) return null;
+            if (hideObjSet.Contains(lname)) return "on your hide list";
+            if (!smallObj && size >= MinSkySize && hideWords.Length > 0 && IsSkyObject(r)) return "name/material says sky";
+            if (skyAuto.Value && haveCam && LooksLikeSkyDome(r, b, size, cp)) return "looks like a sky dome";
+            return null;
         }
 
         // ---- finding a sky dome without relying on its name ----
@@ -494,6 +505,7 @@ namespace GTShaderMod
         // Diagnostics: what the bundle holds, whether the sky pass exists, and how this map draws its sky
         void DiagSky(Action<string> D)
         {
+            RefreshHideLists();
             if (shaderBundle != null)
             {
                 var names = new List<string>();
@@ -504,6 +516,26 @@ namespace GTShaderMod
             D($"Sky shader: {(bundledSkyShader != null ? "found" : "MISSING (old gtshader - rebuild the bundle and copy it)")} | sky pass: {(skyFeature != null ? (skyFeatureOn ? "on" : "added, off") : "not added")}");
             D($"Sky settings: style={SkyStyleNames[Mathf.Clamp(skyStyle.Value, 0, SkyStyleNames.Length - 1)]} layer={(skyLayer.Value == 0 ? "Behind" : "On top")} image='{skyImage.Value}' ({skyImageStatus}) files={skyFiles.Count} rays={raysEnabled.Value}");
             D($"Hidden game sky objects ({hiddenSky.Count}): " + (hiddenSkyNames.Count > 0 ? string.Join(", ", hiddenSkyNames) : "none"));
+            if (skyStyle.Value == 0) D("NOTE: Sky style is 'Game sky', so nothing is hidden and the sky mask / sun rays cannot see the game's sky dome. Pick another style (or turn on the debug mask) and run diagnostics again.");
+            {
+                var wc = PlayerCamera(); bool hc = wc != null; Vector3 wp = hc ? wc.transform.position : Vector3.zero;
+                int would = 0;
+                foreach (var r in FindObjectsByType<Renderer>(FindObjectsSortMode.None))
+                {
+                    if (r == null || r is ParticleSystemRenderer) continue;
+                    if (!r.enabled && !hiddenSkySet.Contains(r)) continue;
+                    var wb = r.bounds;
+                    float wsz = Mathf.Max(wb.size.x, Mathf.Max(wb.size.y, wb.size.z));
+                    if (wsz < 3f) continue;
+                    bool small = wsz < ListedMinSize;
+                    if (small && !(hc && AroundCamera(wb, wsz, wp) && IsBackgroundQueue(r))) continue;
+                    string why = SkyHideReason(r, wb, wsz, small, hc, wp);
+                    if (why == null) continue;
+                    D($"Would hide as sky: '{r.name}' size={wsz:0} because: {why}{(hiddenSkySet.Contains(r) ? " (hidden now)" : "")}");
+                    if (++would >= 15) break;
+                }
+                if (would == 0) D("Would hide as sky: nothing - no object matches the Hide Names / dome rules");
+            }
             var sb = RenderSettings.skybox;
             D("RenderSettings.skybox: " + (sb != null ? $"'{sb.name}' shader '{(sb.shader != null ? sb.shader.name : "?")}'" : "none"));
 
@@ -598,6 +630,8 @@ namespace GTShaderMod
             Choice("Sky layer", skyLayer, new[] { "Behind", "On top" });
             GUILayout.Label("Behind = clouds and rain stay in front of the sky. If the sky doesn't change, try On top.", sMuted);
             Toggle("Hide Gorilla Tag's sky", skyHideGame);
+            if (skyStyle.Value == 0 && !skyDebug.Value)
+                GUILayout.Label("Style is 'Game sky': the game's sky dome is left alone, so the mod can't see the sky. Pick another style above (or turn on the debug mask below).", sMuted);
             if (skyHideGame.Value && skyStyle.Value > 0)
                 GUILayout.Label(hiddenSky.Count > 0 ? $"Hiding {hiddenSky.Count} game sky object(s)." : "No game sky objects found yet - run diagnostics and send the log.", hiddenSky.Count > 0 ? sStatusOk : sMuted);
             Toggle("Auto-detect sky dome", skyAuto);
