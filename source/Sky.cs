@@ -1,0 +1,435 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+using BepInEx.Configuration;
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
+
+namespace GTShaderMod
+{
+    // Sky tab: replaces the game's sky with a built-in sky style or your own 360 image, and adds sun rays.
+    //
+    // The sky is drawn by its own small pass that runs BEFORE transparent objects, so the game's clouds, rain and the
+    // DIGITA storm still draw on top of it. If the game draws its own sky late and covers ours, switch "Sky layer" to
+    // "On top": the world pass then replaces the sky after everything (clouds get covered too).
+    //
+    // Custom skies: put .png or .jpg files in BepInEx\plugins\GTShaderMod\skies\. Use equirectangular / 360 panorama
+    // images (twice as wide as tall, e.g. 4096x2048). Pick "Custom image" and use < > to choose a file.
+    public partial class Plugin
+    {
+        internal ConfigEntry<int> skyStyle, skyLayer;
+        internal ConfigEntry<string> skyImage;
+        internal ConfigEntry<float> skyBrightness, skyRotation, skyBlend;
+        internal ConfigEntry<Color> skyTint;
+        internal ConfigEntry<bool> raysEnabled, skyDebug, skyHideGame;
+        internal ConfigEntry<string> skyHideNames;
+        internal ConfigEntry<float> raysIntensity, raysLength;
+        internal ConfigEntry<Color> raysColor;
+
+        internal static readonly string[] SkyStyleNames = { "Game sky", "Clear day", "Sunset", "Night", "Aurora", "Overcast", "Space", "Sakura", "Custom image" };
+        const int SkyCustom = 8;
+        // average colour of each style, used for gloss/puddle reflections so they match the new sky
+        static readonly Color[] SkyAvg =
+        {
+            Color.clear, new Color(0.45f, 0.62f, 0.9f), new Color(0.85f, 0.45f, 0.4f), new Color(0.05f, 0.07f, 0.14f),
+            new Color(0.05f, 0.2f, 0.18f), new Color(0.5f, 0.52f, 0.56f), new Color(0.06f, 0.04f, 0.1f), new Color(0.85f, 0.62f, 0.88f), Color.clear
+        };
+        static readonly float[] raySteps = { 40f, 24f, 12f };
+
+        Shader bundledSkyShader;
+        Material skyMat;
+        ScriptableRendererFeature skyFeature;
+        bool skyFeatureOn;
+
+        static readonly int idSkyP = Shader.PropertyToID("_DG_SkyP");
+        static readonly int idSkyTint = Shader.PropertyToID("_DG_SkyTint");
+        static readonly int idSkyTex = Shader.PropertyToID("_DG_SkyTex");
+        static readonly int idRays = Shader.PropertyToID("_DG_Rays");
+        static readonly int idRaysCol = Shader.PropertyToID("_DG_RaysColor");
+
+        readonly List<string> skyFiles = new List<string>();
+        Texture2D skyTex;
+        string skyTexName = "";
+        Color skyTexAvg = new Color(0.5f, 0.6f, 0.8f);
+        string skyImageStatus = "";
+
+        string SkyDir => Path.Combine(Path.GetDirectoryName(Info.Location), "skies");
+
+        void BindSkyConfig()
+        {
+            skyStyle      = B("Sky", "Style", 0, "0 Game sky, 1 Clear day, 2 Sunset, 3 Night, 4 Aurora, 5 Overcast, 6 Space, 7 Sakura, 8 Custom image");
+            skyImage      = B("Sky", "Image", "", "File name in BepInEx\\plugins\\GTShaderMod\\skies (for Custom image)");
+            skyBrightness = B("Sky", "Brightness", 1f, "0-3");
+            skyTint       = B("Sky", "Tint", Color.white, "Colour multiplied over the sky");
+            skyRotation   = B("Sky", "Rotation", 0f, "Turns clouds, stars and custom images (0-360)");
+            skyBlend      = B("Sky", "Blend", 1f, "1 = new sky only, lower = mixed with the game's sky");
+            skyLayer      = B("Sky", "Layer", 0, "0 = behind clouds (normal), 1 = on top (use if the sky doesn't change)");
+            raysEnabled   = B("SunRays", "Enabled", false, "Light shafts from the sun through gaps in buildings, trees and clouds");
+            raysIntensity = B("SunRays", "Intensity", 0.6f, "0-2");
+            raysLength    = B("SunRays", "Length", 0.6f, "How far across the screen the rays reach (0.1-1)");
+            raysColor     = B("SunRays", "Color", new Color(1f, 0.9f, 0.75f), "Ray colour (multiplied with the sun's colour)");
+            skyDebug      = B("Sky", "Debug Sky Mask", false, "Paints everything the mod detects as sky pink (to check sky detection)");
+            skyHideGame   = B("Sky", "Hide Game Sky", true, "Hide Gorilla Tag's own sky objects while a sky style is on");
+            skyHideNames  = B("Sky", "Hide Names", "sky", "Comma-separated words. A big object whose name, material or shader contains one of them is hidden");
+            RefreshSkyFiles();
+        }
+
+        void FindSkyShader()
+        {
+            if (shaderBundle == null) return;
+            foreach (var s in shaderBundle.LoadAllAssets<Shader>())
+                if (s != null && s.name == "Hidden/DIGITA/Sky") { bundledSkyShader = s; break; }
+            Crumb("sky shader: " + (bundledSkyShader != null ? "found" : "not in bundle"));
+            if (bundledSkyShader == null)
+                Logger.LogWarning("Sky: 'Hidden/DIGITA/Sky' is not in gtshader - the bundle is from an older version. Rebuild it in Unity and copy it next to the DLL.");
+        }
+
+        bool SkyShaderReady => bundledSkyShader != null && worldFxReady;
+
+        // Second full-screen pass, before transparents, writing only where there is sky
+        void SetupSkyPass(Type ftype)
+        {
+            if (skyFeature != null || bundledSkyShader == null || rendererData == null || ftype == null) return;
+            try
+            {
+                skyMat = new Material(bundledSkyShader) { hideFlags = HideFlags.HideAndDontSave };
+                var feat = ScriptableObject.CreateInstance(ftype) as ScriptableRendererFeature;
+                if (feat == null) return;
+                feat.name = "DigitaSky";
+                bool ok = SetMember(feat, "passMaterial", skyMat);
+                ok &= SetMember(feat, "passIndex", 0);
+                ok &= SetMember(feat, "fetchColorBuffer", false);
+                ok &= SetMember(feat, "injectionPoint", "BeforeRenderingTransparents");
+                ok &= SetMember(feat, "requirements", ScriptableRenderPassInput.Depth);
+                if (!ok) { Logger.LogWarning("Sky: renderer feature settings not found"); return; }
+                rendererData.rendererFeatures.Add(feat);
+                feat.SetActive(false);
+                skyFeature = feat;
+                skyFeatureOn = false;
+                rendererData.SetDirty();
+                Logger.LogInfo("Sky: sky pass added to the renderer");
+            }
+            catch (Exception e) { Logger.LogError("Sky: " + (e.InnerException ?? e).Message); }
+        }
+
+        // ---------------- custom images ----------------
+        void RefreshSkyFiles()
+        {
+            skyFiles.Clear();
+            try
+            {
+                Directory.CreateDirectory(SkyDir);
+                foreach (var f in Directory.GetFiles(SkyDir))
+                {
+                    string ext = Path.GetExtension(f).ToLowerInvariant();
+                    if (ext == ".png" || ext == ".jpg" || ext == ".jpeg") skyFiles.Add(Path.GetFileName(f));
+                }
+                skyFiles.Sort(StringComparer.OrdinalIgnoreCase);
+            }
+            catch (Exception e) { Logger.LogWarning("Sky folder: " + e.Message); }
+            if (skyImage != null && skyImage.Value == "" && skyFiles.Count > 0) skyImage.Value = skyFiles[0];
+        }
+
+        static MethodInfo loadImageMethod;
+        static bool loadImageResolved;
+
+        // ImageConversion.LoadImage, found by reflection so the mod still builds without that module referenced
+        static bool LoadImageInto(Texture2D tex, byte[] data)
+        {
+            if (!loadImageResolved)
+            {
+                loadImageResolved = true;
+                var t = Type.GetType("UnityEngine.ImageConversion, UnityEngine.ImageConversionModule");
+                if (t != null) loadImageMethod = t.GetMethod("LoadImage", new[] { typeof(Texture2D), typeof(byte[]), typeof(bool) });
+            }
+            if (loadImageMethod == null) return false;
+            return (bool)loadImageMethod.Invoke(null, new object[] { tex, data, false });
+        }
+
+        void EnsureSkyTexture()
+        {
+            if (skyStyle.Value != SkyCustom) return;
+            string want = skyImage.Value ?? "";
+            if (want == skyTexName) return;
+            skyTexName = want;
+            if (skyTex != null) { Destroy(skyTex); skyTex = null; }
+            if (want == "") { skyImageStatus = "No images in the skies folder yet."; return; }
+
+            string path = Path.Combine(SkyDir, want);
+            try
+            {
+                if (!File.Exists(path)) { skyImageStatus = "File not found: " + want; return; }
+                var tex = new Texture2D(2, 2, TextureFormat.RGBA32, false);   // no mipmaps = no seam where the image wraps
+                if (!LoadImageInto(tex, File.ReadAllBytes(path))) { Destroy(tex); skyImageStatus = "Couldn't read " + want + " (PNG or JPG only)"; return; }
+                tex.wrapModeU = TextureWrapMode.Repeat;
+                tex.wrapModeV = TextureWrapMode.Clamp;
+                tex.filterMode = FilterMode.Bilinear;
+                tex.name = "DigitaSky_" + want;
+                skyTex = tex;
+                skyTexAvg = AverageColor(tex);
+                skyImageStatus = $"{want}  ({tex.width}x{tex.height})" + (Mathf.Abs(tex.width - tex.height * 2) > tex.height / 4 ? " - not 2:1, may look stretched" : "");
+                Logger.LogInfo("Sky: loaded " + path);
+            }
+            catch (Exception e) { skyImageStatus = "Error loading " + want + ": " + e.Message; Logger.LogWarning("Sky: " + skyImageStatus); }
+        }
+
+        static Color AverageColor(Texture2D t)
+        {
+            try
+            {
+                Color sum = Color.black; int n = 0;
+                for (int y = 1; y < 8; y++)
+                    for (int x = 0; x < 16; x++)
+                    { sum += t.GetPixelBilinear((x + 0.5f) / 16f, 0.5f + y / 16f); n++; }   // upper half (the sky part)
+                return sum / n;
+            }
+            catch { return new Color(0.5f, 0.6f, 0.8f); }
+        }
+
+        // ---------------- per frame (called from UpdateWorldFx) ----------------
+        // Returns true if the world pass is needed for the sky or the sun rays.
+        bool UpdateSkyFx(bool master, Color sunCol, Vector3 sunDir, ref Color reflSky)
+        {
+            int style = Mathf.Clamp(skyStyle.Value, 0, SkyStyleNames.Length - 1);
+            bool skyOn = master && style > 0;
+            if (skyOn) EnsureSkyTexture();
+            if (style == SkyCustom && skyTex == null) skyOn = false;
+            bool early = skyOn && skyLayer.Value == 0 && skyFeature != null;
+            bool late = skyOn && !early;
+            bool rays = master && raysEnabled.Value && raysIntensity.Value > 0.001f;
+            bool dbg = master && skyDebug.Value;
+
+            if (early != skyFeatureOn && skyFeature != null) { skyFeatureOn = early; skyFeature.SetActive(early); }
+            UpdateGameSkyHide(skyOn && skyHideGame.Value && bundledSkyShader != null);   // old bundle: never hide, or the sky would go black
+
+            var skyP = new Vector4(skyOn ? style : 0f, skyBrightness.Value, skyRotation.Value * Mathf.Deg2Rad, Mathf.Clamp01(skyBlend.Value));
+            Color tint = skyTint.Value;
+            var tintV = new Vector4(tint.r, tint.g, tint.b, late ? 1f : 0f);
+            Texture tex = skyTex != null ? (Texture)skyTex : Texture2D.blackTexture;
+            int pl = Mathf.Clamp(PerfLevelNow, 0, 2);
+            var raysV = new Vector4(rays ? raysIntensity.Value : 0f, Mathf.Clamp(raysLength.Value, 0.1f, 1f), raySteps[pl], dbg ? 1f : 0f);
+            Color rc = raysColor.Value;
+
+            var sd = new Vector4(sunDir.x, sunDir.y, sunDir.z, 0f);
+            SetSkyParams(worldMat, skyP, tintV, tex, sd);
+            SetSkyParams(skyMat, skyP, tintV, tex, sd);
+            if (worldMat != null)
+            {
+                worldMat.SetVector(idRays, raysV);
+                worldMat.SetVector(idRaysCol, new Vector4(rc.r, rc.g, rc.b, 1f));
+            }
+
+            if (skyOn)
+            {
+                Color avg = style == SkyCustom ? skyTexAvg : SkyAvg[style];
+                avg *= tint * skyBrightness.Value;
+                reflSky = Color.Lerp(reflSky, avg, Mathf.Clamp01(skyBlend.Value));
+            }
+            return late || rays || dbg;
+        }
+
+        // ---------------- hiding the game's own sky ----------------
+        // Gorilla Tag draws its sky as objects (domes/spheres), not as a Unity skybox, and those cover the sky we draw.
+        // While a sky style is on, big renderers whose name, material or shader contains one of the "Hide Names" words
+        // are switched off; they are switched back on when you go back to "Game sky" or turn this off.
+        // Only objects at least MinSkySize across count, so small map pieces (e.g. platforms in Sky Jungle) are never hidden.
+        const float MinSkySize = 150f;
+        readonly List<Renderer> hiddenSky = new List<Renderer>();
+        readonly HashSet<Renderer> hiddenSkySet = new HashSet<Renderer>();
+        readonly List<string> hiddenSkyNames = new List<string>();
+        float nextSkyScan;
+        bool skyHideWasOn;
+        bool skyRescanNow;
+        string[] hideWords = new string[0];
+        string hideWordsSrc;
+
+        void UpdateGameSkyHide(bool on)
+        {
+            if (!on)
+            {
+                if (skyHideWasOn) RestoreGameSky();
+                skyHideWasOn = false;
+                return;
+            }
+            skyHideWasOn = true;
+            float t = Time.unscaledTime;
+            if (!skyRescanNow && t < nextSkyScan) return;
+            skyRescanNow = false;
+            nextSkyScan = t + 2f;   // new map zones load their own sky, and the game may switch ours back on
+
+            if (hideWordsSrc != skyHideNames.Value)
+            {
+                hideWordsSrc = skyHideNames.Value;
+                var w = new List<string>();
+                foreach (var part in (hideWordsSrc ?? "").Split(','))
+                {
+                    string x = part.Trim().ToLowerInvariant();
+                    if (x.Length > 0) w.Add(x);
+                }
+                hideWords = w.ToArray();
+                RestoreGameSky();   // the word list changed: start over
+            }
+            if (hideWords.Length == 0) return;
+
+            foreach (var r in FindObjectsByType<Renderer>(FindObjectsSortMode.None))
+            {
+                if (r == null || r is ParticleSystemRenderer) continue;
+                if (hiddenSkySet.Contains(r)) { if (r.enabled) r.enabled = false; continue; }
+                if (!r.enabled) continue;
+                if (r.name.StartsWith("GTShaderMod")) continue;   // our own weather/clouds
+                var b = r.bounds;
+                if (Mathf.Max(b.size.x, Mathf.Max(b.size.y, b.size.z)) < MinSkySize) continue;
+                if (!IsSkyObject(r)) continue;
+                r.enabled = false;
+                hiddenSky.Add(r);
+                hiddenSkySet.Add(r);
+                var m = r.sharedMaterial;
+                hiddenSkyNames.Add($"{r.name} ({(m != null ? m.name : "no material")})");
+                Logger.LogInfo($"Sky: hiding game sky object '{r.name}' size={Mathf.Max(b.size.x, Mathf.Max(b.size.y, b.size.z)):0} material='{(m != null ? m.name : "?")}'");
+            }
+        }
+
+        bool IsSkyObject(Renderer r)
+        {
+            if (Has(r.name)) return true;
+            foreach (var m in r.sharedMaterials)
+            {
+                if (m == null) continue;
+                if (Has(m.name)) return true;
+                if (m.shader != null && Has(m.shader.name)) return true;
+            }
+            return false;
+        }
+
+        bool Has(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return false;
+            string l = s.ToLowerInvariant();
+            foreach (var w in hideWords) if (l.Contains(w)) return true;
+            return false;
+        }
+
+        void RestoreGameSky()
+        {
+            foreach (var r in hiddenSky) if (r != null) r.enabled = true;
+            if (hiddenSky.Count > 0) Logger.LogInfo($"Sky: showing {hiddenSky.Count} game sky object(s) again");
+            hiddenSky.Clear();
+            hiddenSkySet.Clear();
+            hiddenSkyNames.Clear();
+        }
+
+        // Diagnostics: what the bundle holds, whether the sky pass exists, and how this map draws its sky
+        void DiagSky(Action<string> D)
+        {
+            if (shaderBundle != null)
+            {
+                var names = new List<string>();
+                foreach (var s in shaderBundle.LoadAllAssets<Shader>()) if (s != null) names.Add(s.name);
+                D("gtshader contains shaders: " + (names.Count > 0 ? string.Join(", ", names) : "none"));
+            }
+            else D("gtshader: not loaded");
+            D($"Sky shader: {(bundledSkyShader != null ? "found" : "MISSING (old gtshader - rebuild the bundle and copy it)")} | sky pass: {(skyFeature != null ? (skyFeatureOn ? "on" : "added, off") : "not added")}");
+            D($"Sky settings: style={SkyStyleNames[Mathf.Clamp(skyStyle.Value, 0, SkyStyleNames.Length - 1)]} layer={(skyLayer.Value == 0 ? "Behind" : "On top")} image='{skyImage.Value}' ({skyImageStatus}) files={skyFiles.Count} rays={raysEnabled.Value}");
+            D($"Hidden game sky objects ({hiddenSky.Count}): " + (hiddenSkyNames.Count > 0 ? string.Join(", ", hiddenSkyNames) : "none"));
+            var sb = RenderSettings.skybox;
+            D("RenderSettings.skybox: " + (sb != null ? $"'{sb.name}' shader '{(sb.shader != null ? sb.shader.name : "?")}'" : "none"));
+
+            // Sky domes: very big renderers around the camera. If the map has one that writes depth, the depth-based sky
+            // detection can't see the sky (the 'Show sky mask' debug view shows this).
+            var cam = PlayerCamera();
+            Vector3 cp = cam != null ? cam.transform.position : Vector3.zero;
+            int found = 0;
+            foreach (var r in FindObjectsByType<Renderer>(FindObjectsSortMode.None))
+            {
+                if (r == null || r is ParticleSystemRenderer || !r.enabled) continue;
+                var b = r.bounds;
+                float size = Mathf.Max(b.size.x, Mathf.Max(b.size.y, b.size.z));
+                if (size < 300f) continue;
+                var m = r.sharedMaterial;
+                D($"Big object: '{r.name}' (parent '{(r.transform.parent != null ? r.transform.parent.name : "-")}') size={size:0} aroundCamera={b.Contains(cp)} " +
+                  $"layer={LayerMask.LayerToName(r.gameObject.layer)} shader='{(m != null && m.shader != null ? m.shader.name : "?")}' queue={(m != null ? m.renderQueue : -1)}");
+                if (++found >= 15) break;
+            }
+            if (found == 0) D("Big objects: none (the sky is probably drawn as a skybox)");
+        }
+
+        static void SetSkyParams(Material m, Vector4 skyP, Vector4 tint, Texture tex, Vector4 sunDir)
+        {
+            if (m == null) return;
+            m.SetVector(idSkyP, skyP);
+            m.SetVector(idSkyTint, tint);
+            m.SetTexture(idSkyTex, tex);
+            m.SetVector(idSunDir, sunDir);
+        }
+
+        // ---------------- menu ----------------
+        void DrawSky()
+        {
+            Section("Sky");
+            if (!SkyShaderReady)
+                GUILayout.Label(bundledSkyShader == null ? "Needs the updated 'gtshader' file - rebuild the bundle in Unity (see README)." : "World shader isn't ready (see World tab).", sMuted);
+
+            int style = Mathf.Clamp(skyStyle.Value, 0, SkyStyleNames.Length - 1);
+            if (Picker("Style", SkyStyleNames[style], out int dir))
+                skyStyle.Value = (style + dir + SkyStyleNames.Length) % SkyStyleNames.Length;
+
+            if (skyStyle.Value == SkyCustom)
+            {
+                string cur = skyImage.Value == "" ? "(none)" : skyImage.Value;
+                if (Picker("Image", cur, out int d2) && skyFiles.Count > 0)
+                {
+                    int i = Mathf.Max(0, skyFiles.IndexOf(skyImage.Value));
+                    skyImage.Value = skyFiles[(i + d2 + skyFiles.Count) % skyFiles.Count];
+                }
+                if (skyImageStatus.Length > 0) GUILayout.Label(skyImageStatus, skyTex != null ? sStatusOk : sMuted);
+                if (GUILayout.Button("Refresh image list", sButton, GUILayout.Height(30)))
+                {
+                    PlaySfx(Sfx.Click);
+                    RefreshSkyFiles();
+                    skyTexName = "\0";   // reload even if the name didn't change
+                    applyPending = true;
+                }
+                GUILayout.Label("Put 360 panorama .png/.jpg files (2:1, like 4096x2048) in BepInEx\\plugins\\GTShaderMod\\skies", sMuted);
+            }
+
+            Slider("Brightness", skyBrightness, 0f, 3f);
+            Slider("Rotation", skyRotation, 0f, 360f, "0");
+            Slider("Blend", skyBlend, 0f, 1f);
+            ColorRow("Tint", skyTint);
+            Choice("Sky layer", skyLayer, new[] { "Behind", "On top" });
+            GUILayout.Label("Behind = clouds and rain stay in front of the sky. If the sky doesn't change, try On top.", sMuted);
+            Toggle("Hide Gorilla Tag's sky", skyHideGame);
+            if (skyHideGame.Value && skyStyle.Value > 0)
+                GUILayout.Label(hiddenSky.Count > 0 ? $"Hiding {hiddenSky.Count} game sky object(s)." : "No game sky objects found yet - run diagnostics and send the log.", hiddenSky.Count > 0 ? sStatusOk : sMuted);
+            Toggle("Debug: show sky mask", skyDebug);
+            GUILayout.Label("Pink = what the mod sees as sky. If the sky stays dark grey, the map's sky can't be detected - run diagnostics and send the log.", sMuted);
+
+            Section("Sun rays");
+            Toggle("Sun rays", raysEnabled);
+            Slider("Intensity", raysIntensity, 0f, 2f);
+            Slider("Length", raysLength, 0.1f, 1f);
+            ColorRow("Ray color", raysColor);
+            GUILayout.Label("Rays shine through gaps in trees, buildings and clouds when you look toward the sun.", sMuted);
+        }
+
+        GUIStyle sPick;
+        int sPickTheme = -1;
+
+        // "<  value  >" row. Returns true when an arrow was pressed; dir is -1 or +1.
+        bool Picker(string label, string value, out int dir)
+        {
+            dir = 0;
+            GUILayout.BeginHorizontal();
+            GUILayout.Label(label, sLabel, GUILayout.Width(90f));
+            if (GUILayout.Button("<", sButton, GUILayout.Width(32f), GUILayout.Height(28f))) dir = -1;
+            if (sPick == null || sPickTheme != themeApplied) { sPick = new GUIStyle(sLabel) { alignment = TextAnchor.MiddleCenter }; sPickTheme = themeApplied; }
+            GUILayout.Label(value, sPick, GUILayout.ExpandWidth(true), GUILayout.Height(28f));
+            if (GUILayout.Button(">", sButton, GUILayout.Width(32f), GUILayout.Height(28f))) dir = 1;
+            GUILayout.EndHorizontal();
+            if (dir != 0) PlaySfx(Sfx.Click);
+            return dir != 0;
+        }
+    }
+}
