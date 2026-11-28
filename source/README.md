@@ -1,3 +1,7 @@
+# DIGITA 0.9.25 (menu moves up/down; height)
+
+0.9.25: the panel was always full screen height, so it had nowhere to move vertically (it just got shorter). Now the panel keeps its height and stays fully on screen: drag the bottom-right corner up/down to make it shorter (then drag the title area up/down to place it), left/right to change the size. Saved as UI > Panel Height. Reset button restores full height.
+
 # DIGITA 0.9.24 (movable, resizable menu; drag fix)
 
 0.9.24: dragging now uses the menu's own mouse events (the game's input system returned no mouse state, so holding the grip did nothing).

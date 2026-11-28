@@ -16,7 +16,8 @@ namespace GTShaderMod
 
         internal ConfigEntry<int> themeIndex;
         internal ConfigEntry<bool> showFps;
-        internal ConfigEntry<float> uiScale, panelXCfg, panelYCfg;
+        internal ConfigEntry<float> uiScale, panelXCfg, panelYCfg, panelHCfg;
+        float panelH, dragH0;   // panel height in screen pixels (0 = full height)
         float panelX, panelY, uiScaleLive = 1f;       // screen pixels / scale while dragging; saved to the .cfg when you let go
         bool panelDragging, panelResizing;
         Vector2 dragMouse0, rawMouse; float dragX0, dragY0, dragScale0;
@@ -71,6 +72,8 @@ namespace GTShaderMod
             uiScale       = B("UI", "Menu Size", 1f, "Size of the menu panel (0.6 - 1.6). Drag the corner grip or use the UI tab slider");
             panelXCfg     = B("UI", "Panel X", 0f, "Menu panel offset from its default spot, in pixels (drag the title area to move it)");
             panelYCfg     = B("UI", "Panel Y", 0f, "Menu panel offset from its default spot, in pixels");
+            panelHCfg     = B("UI", "Panel Height", 0f, "Menu panel height in pixels (0 = full screen height). Drag the bottom-right corner up or down");
+            panelH = panelHCfg.Value;
             panelX = panelXCfg.Value; panelY = panelYCfg.Value; uiScaleLive = uiScale.Value;
         }
 
@@ -518,13 +521,15 @@ namespace GTShaderMod
             var ev = Event.current;
             float a = menuAnim;
             float s = UiS;
-            if (menuAnim >= 0.99f)   // keep the panel reachable on screen
+            float fullH = Screen.height / s - SideMargin * 2f;                     // full-height panel, in menu units
+            float hv = panelH > 0f ? Mathf.Clamp(panelH / s, Mathf.Min(300f, fullH), fullH) : fullH;
+            if (menuAnim >= 0.99f)   // keep the whole panel on screen vertically, and its title reachable sideways
             {
                 panelX = Mathf.Clamp(panelX, 100f - SideW * s - SideMargin * s, Screen.width - 100f - SideMargin * s);
-                panelY = Mathf.Clamp(panelY, -SideMargin * s, Screen.height - 80f - SideMargin * s);
+                float minY = -SideMargin * s, maxY = Screen.height - (hv + SideMargin) * s;
+                panelY = maxY > minY ? Mathf.Clamp(panelY, minY, maxY) : minY;
             }
-            float py = SideMargin + panelY / s;
-            var rect = new Rect(SidebarX() + panelX / s, py, SideW, Mathf.Max(300f, Screen.height / s - py - SideMargin));
+            var rect = new Rect(SidebarX() + panelX / s, SideMargin + panelY / s, SideW, hv);
             var old = GUI.color;
 
             // soft shadow, then the panel
@@ -581,7 +586,7 @@ namespace GTShaderMod
             var head = new Rect(rect.x, rect.y, rect.width, 98f);
             if (Press(head)) { panelDragging = true; dragMouse0 = rawMouse; dragX0 = panelX; dragY0 = panelY; }
             var grip = new Rect(rect.xMax - 28f, rect.yMax - 28f, 28f, 28f);
-            if (Press(grip)) { panelResizing = true; dragMouse0 = rawMouse; dragScale0 = uiScaleLive; }
+            if (Press(grip)) { panelResizing = true; dragMouse0 = rawMouse; dragScale0 = uiScaleLive; dragH0 = hv * s; }
             if (panelDragging)
             {
                 if (ev.rawType == EventType.MouseUp) { panelDragging = false; panelXCfg.Value = panelX; panelYCfg.Value = panelY; }
@@ -589,9 +594,10 @@ namespace GTShaderMod
             }
             if (panelResizing)
             {
-                if (ev.rawType == EventType.MouseUp) { panelResizing = false; uiScale.Value = uiScaleLive; }
+                if (ev.rawType == EventType.MouseUp) { panelResizing = false; uiScale.Value = uiScaleLive; panelHCfg.Value = panelH; }
                 else
                 {
+                    panelH = Mathf.Max(200f, dragH0 + (rawMouse.y - dragMouse0.y));   // up/down changes the height, left/right changes the size
                     float left = rect.x * s;   // panel's left edge in screen pixels
                     float w0 = dragMouse0.x - left, w1 = rawMouse.x - left;
                     if (w0 > 40f) uiScaleLive = Mathf.Clamp(dragScale0 * (w1 / w0), 0.6f, 1.6f);
@@ -887,11 +893,11 @@ namespace GTShaderMod
             Section("Sidebar");
             Slider("Opacity", windowOpacity, 0.4f, 1f);
             Slider("Menu size", uiScale, 0.6f, 1.6f);
-            GUILayout.Label("Drag the title area to move the menu, drag the dotted bottom-right corner to resize it.", sMuted);
+            GUILayout.Label("Drag the title area to move the menu (any direction). Drag the dotted bottom-right corner to resize it: left/right = size, up/down = height.", sMuted);
             if (GUILayout.Button("Reset menu position and size", sButton, GUILayout.Height(30)))
             {
                 PlaySfx(Sfx.Click);
-                panelX = panelY = 0f; panelXCfg.Value = 0f; panelYCfg.Value = 0f; uiScale.Value = 1f; uiScaleLive = 1f;
+                panelX = panelY = panelH = 0f; panelXCfg.Value = 0f; panelYCfg.Value = 0f; panelHCfg.Value = 0f; uiScale.Value = 1f; uiScaleLive = 1f;
             }
             Slider("Animation speed", animSpeed, 0.4f, 2.5f);
             Toggle("Show key hint", showHint);
