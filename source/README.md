@@ -1,3 +1,13 @@
+# DIGITA 0.9.23 (movable, resizable menu)
+
+The menu panel can now be moved and resized with the mouse - no windowed mode needed.
+- Drag the title area (top of the panel, around the DIGITA name) to move it anywhere.
+- Drag the dotted corner at the bottom-right to make it bigger or smaller (also UI tab > Menu size, 0.6 - 1.6).
+- UI tab > "Reset menu position and size" puts it back.
+Position and size are saved in the .cfg (UI > Panel X / Panel Y / Menu Size).
+The forced-windowed / resizable-window controls from 0.9.21-0.9.22 are removed from the menu and no longer run (Window.cs is kept but unused).
+Rebuild the DLL only.
+
 # DIGITA 0.9.22 (windowed fix, shorter labels; 0.9.21 forced windowed; includes 0.9.20: resizable window, .apng and video skies)
 
 - Camera tab > Window > "Force windowed" (off by default): Gorilla Tag starts fullscreen, so this switches it to a normal
