@@ -19,7 +19,7 @@ namespace GTShaderMod
         internal ConfigEntry<float> uiScale, panelXCfg, panelYCfg;
         float panelX, panelY, uiScaleLive = 1f;       // screen pixels / scale while dragging; saved to the .cfg when you let go
         bool panelDragging, panelResizing;
-        Vector3 dragMouse0; float dragX0, dragY0, dragScale0;
+        Vector2 dragMouse0, rawMouse; float dragX0, dragY0, dragScale0;
         float UiS => Mathf.Clamp(uiScaleLive, 0.6f, 1.6f);
         internal ConfigEntry<float> windowOpacity, animSpeed, dragSmooth;   // dragSmooth is unused now, kept so old config files still load
 
@@ -430,6 +430,7 @@ namespace GTShaderMod
 
         void OnGUIInner()
         {
+            rawMouse = Event.current.mousePosition;   // screen-space GUI position (before the menu's own scaling is applied)
             // (re)build styles when the theme changes - only on Layout so Layout and Repaint always agree
             if (Event.current.type == EventType.Layout && (!stylesBuilt || themeApplied != themeIndex.Value))
             {
@@ -578,23 +579,23 @@ namespace GTShaderMod
 
             // ---- drag the title area to move the panel; drag the corner grip to resize it ----
             var head = new Rect(rect.x, rect.y, rect.width, 98f);
-            if (Press(head)) { panelDragging = true; dragMouse0 = Keys.MousePos(); dragX0 = panelX; dragY0 = panelY; }
+            if (Press(head)) { panelDragging = true; dragMouse0 = rawMouse; dragX0 = panelX; dragY0 = panelY; }
             var grip = new Rect(rect.xMax - 28f, rect.yMax - 28f, 28f, 28f);
-            if (Press(grip)) { panelResizing = true; dragMouse0 = Keys.MousePos(); dragScale0 = uiScaleLive; }
+            if (Press(grip)) { panelResizing = true; dragMouse0 = rawMouse; dragScale0 = uiScaleLive; }
             if (panelDragging)
             {
-                if (Keys.MouseHeld(0)) { var m = Keys.MousePos(); panelX = dragX0 + (m.x - dragMouse0.x); panelY = dragY0 - (m.y - dragMouse0.y); }
-                else { panelDragging = false; panelXCfg.Value = panelX; panelYCfg.Value = panelY; }
+                if (ev.rawType == EventType.MouseUp) { panelDragging = false; panelXCfg.Value = panelX; panelYCfg.Value = panelY; }
+                else { panelX = dragX0 + (rawMouse.x - dragMouse0.x); panelY = dragY0 + (rawMouse.y - dragMouse0.y); }
             }
             if (panelResizing)
             {
-                if (Keys.MouseHeld(0))
+                if (ev.rawType == EventType.MouseUp) { panelResizing = false; uiScale.Value = uiScaleLive; }
+                else
                 {
-                    float left = rect.x * s + 0f;   // panel's left edge in screen pixels
-                    float w0 = dragMouse0.x - left, w1 = Keys.MousePos().x - left;
+                    float left = rect.x * s;   // panel's left edge in screen pixels
+                    float w0 = dragMouse0.x - left, w1 = rawMouse.x - left;
                     if (w0 > 40f) uiScaleLive = Mathf.Clamp(dragScale0 * (w1 / w0), 0.6f, 1.6f);
                 }
-                else { panelResizing = false; uiScale.Value = uiScaleLive; }
             }
             if (ev.type == EventType.Repaint)
             {

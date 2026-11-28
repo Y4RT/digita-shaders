@@ -1,4 +1,6 @@
-# DIGITA 0.9.23 (movable, resizable menu)
+# DIGITA 0.9.24 (movable, resizable menu; drag fix)
+
+0.9.24: dragging now uses the menu's own mouse events (the game's input system returned no mouse state, so holding the grip did nothing).
 
 The menu panel can now be moved and resized with the mouse - no windowed mode needed.
 - Drag the title area (top of the panel, around the DIGITA name) to move it anywhere.
