@@ -15,7 +15,7 @@ namespace GTShaderMod
     public partial class Plugin : BaseUnityPlugin
     {
         public const string GUID = "com.yourname.gtshadermod";
-        public const string VERSION = "0.9.17";
+        public const string VERSION = "0.9.18";
         public const string MODNAME = "DIGITA"; // name shown on the loading screen and menu
 
         // ---------------- Settings ----------------

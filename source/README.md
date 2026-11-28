@@ -1,3 +1,14 @@
+# DIGITA 0.9.18 (small sky spheres)
+
+Many games draw the sky as a SMALL sphere that follows your head (20-50 m across, drawn first), and 0.9.17 ignored anything
+under 60 m. Now:
+- Scan for sky objects also lists anything drawn as "background" and anything 3 m+ that surrounds you, and puts
+  BACKGROUND-queue objects first. It shows how many objects it looked at and writes the list to the log ([SkyScan] lines).
+- Auto-detect sky dome now also hides any collider-free object around you that is drawn as background, whatever its size.
+- Diagnostics (Camera tab > Run diagnostics) now list every camera, and every object around you or drawn as background with
+  its material, shader and texture name ("Around/background" lines), so the sky can be found even if it's tiny.
+Rebuild the DLL only.
+
 # DIGITA 0.9.17 (find the game's sky model)
 
 The game's sky is a real model with a texture, and 0.9.16 only found it if its name said "sky". Now:

@@ -290,14 +290,23 @@ namespace GTShaderMod
                 if (!r.enabled) continue;
                 var b = r.bounds;
                 float size = Mathf.Max(b.size.x, Mathf.Max(b.size.y, b.size.z));
-                if (size < ListedMinSize) continue;
+                if (size < 3f) continue;
+                bool smallObj = size < ListedMinSize;
+                bool around = haveCam && AroundCamera(b, size, cp);
+                if (smallObj)
+                {
+                    // small objects only count when they surround you AND are drawn as background (the classic sky sphere that follows your head)
+                    if (!around) continue;
+                    var m0 = r.sharedMaterial;
+                    if (m0 == null || m0.renderQueue > 1000) continue;
+                }
                 string lname = r.name.ToLowerInvariant();
                 if (lname.StartsWith("gtshadermod")) continue;   // our own weather/clouds
                 if (keepObjSet.Contains(lname)) continue;
 
                 string why = null;
                 if (hideObjSet.Contains(lname)) why = "on your hide list";
-                else if (size >= MinSkySize && hideWords.Length > 0 && IsSkyObject(r)) why = "name/material says sky";
+                else if (!smallObj && size >= MinSkySize && hideWords.Length > 0 && IsSkyObject(r)) why = "name/material says sky";
                 else if (skyAuto.Value && haveCam && LooksLikeSkyDome(r, b, size, cp)) why = "looks like a sky dome";
                 if (why == null) continue;
 
@@ -330,14 +339,28 @@ namespace GTShaderMod
             return set;
         }
 
+        static bool AroundCamera(Bounds b, float size, Vector3 camPos)
+        {
+            var wide = b; wide.Expand(Mathf.Max(1f, size * 0.1f));
+            return wide.Contains(camPos);
+        }
+
+        static bool IsBackgroundQueue(Renderer r)
+        {
+            foreach (var m in r.sharedMaterials) if (m != null && m.renderQueue <= 1000) return true;
+            return false;
+        }
+
         bool LooksLikeSkyDome(Renderer r, Bounds b, float size, Vector3 camPos)
         {
+            if (size < 3f) return false;
+            if (!AroundCamera(b, size, camPos)) return false;                      // the player must be inside it
+            if (r.GetComponent<Collider>() != null) return false;                  // map pieces have colliders, the sky doesn't
+            if (IsBackgroundQueue(r)) return true;                                 // drawn as background around you: the classic sky sphere, any size
+
             if (size < AutoMinSize) return false;
             Vector3 e = b.size;
             if (Mathf.Min(e.x, Mathf.Min(e.y, e.z)) < size * 0.2f) return false;   // flat ground / long thin things aren't a dome
-            var wide = b; wide.Expand(size * 0.1f);
-            if (!wide.Contains(camPos)) return false;                              // the player must be inside it
-            if (r.GetComponent<Collider>() != null) return false;                  // map pieces have colliders, the sky doesn't
 
             Vector3 sc = r.transform.lossyScale;
             if (sc.x * sc.y * sc.z < 0f) return true;                              // flipped inside-out
@@ -345,7 +368,6 @@ namespace GTShaderMod
             {
                 if (m == null) continue;
                 if (m.HasProperty("_Cull") && Mathf.Approximately(m.GetFloat("_Cull"), 1f)) return true;   // front faces culled = seen from inside
-                if (m.renderQueue <= 1000) return true;                                                       // drawn as background
                 string sn = m.shader != null ? m.shader.name.ToLowerInvariant() : "";
                 if (sn.Contains("skybox") || sn.Contains("panorama") || sn.Contains("cubemap") || sn.Contains("horizon")) return true;
             }
@@ -389,37 +411,42 @@ namespace GTShaderMod
         class SkyCand { public Renderer r; public string name, info; public bool around; public float size; }
         readonly List<SkyCand> skyCands = new List<SkyCand>();
 
+        string skyScanStatus = "";
+
         void ScanSkyCandidates()
         {
             skyCands.Clear();
             var cam = PlayerCamera();
             Vector3 cp = cam != null ? cam.transform.position : Vector3.zero;
+            int total = 0;
             foreach (var r in FindObjectsByType<Renderer>(FindObjectsSortMode.None))
             {
                 if (r == null || r is ParticleSystemRenderer) continue;
                 if (!r.enabled && !hiddenSkySet.Contains(r)) continue;
                 if (r.name.StartsWith("GTShaderMod")) continue;
+                total++;
                 var b = r.bounds;
                 float size = Mathf.Max(b.size.x, Mathf.Max(b.size.y, b.size.z));
-                if (size < ListedMinSize) continue;
-                var wide = b; wide.Expand(size * 0.1f);
-                bool around = cam != null && wide.Contains(cp);
+                bool around = cam != null && AroundCamera(b, size, cp);
+                bool bg = IsBackgroundQueue(r);
+                // big things, anything drawn as background, and anything (3 m+) that surrounds you
+                if (!(size >= ListedMinSize || bg || (around && size >= 3f))) continue;
                 var m = r.sharedMaterial;
                 bool col = r.GetComponent<Collider>() != null;
                 skyCands.Add(new SkyCand
                 {
                     r = r, name = r.name, size = size, around = around,
-                    info = $"{size:0} m  ·  {(around ? "around you" : "nearby")}  ·  {(col ? "has collider" : "no collider")}  ·  {(m != null && m.shader != null ? m.shader.name : "?")}"
+                    info = $"{size:0} m  ·  {(around ? "around you" : "nearby")}  ·  {(col ? "has collider" : "no collider")}  ·  {(bg ? "BACKGROUND queue  ·  " : "")}{(m != null && m.shader != null ? m.shader.name : "?")}"
                 });
             }
-            // objects around you without a collider first (most likely the sky), then by size
-            skyCands.Sort((a, c) =>
-            {
-                int ka = (a.around ? 2 : 0) + (a.info.Contains("no collider") ? 1 : 0);
-                int kc = (c.around ? 2 : 0) + (c.info.Contains("no collider") ? 1 : 0);
-                return ka != kc ? kc.CompareTo(ka) : c.size.CompareTo(a.size);
-            });
-            if (skyCands.Count > 12) skyCands.RemoveRange(12, skyCands.Count - 12);
+            // most likely sky first: background queue, around you, no collider; then by size
+            int Key(SkyCand x) => (x.info.Contains("BACKGROUND") ? 4 : 0) + (x.around ? 2 : 0) + (x.info.Contains("no collider") ? 1 : 0);
+            skyCands.Sort((x, y) => { int kx = Key(x), ky = Key(y); return kx != ky ? ky.CompareTo(kx) : y.size.CompareTo(x.size); });
+            if (skyCands.Count > 15) skyCands.RemoveRange(15, skyCands.Count - 15);
+
+            skyScanStatus = $"Looked at {total} objects, {skyCands.Count} listed." + (cam == null ? " (No player camera found.)" : "");
+            Logger.LogInfo("[SkyScan] " + skyScanStatus);
+            foreach (var c in skyCands) Logger.LogInfo($"[SkyScan] '{c.name}'  {c.info}");
         }
 
         // Hide or show every object with this name from now on (remembered in the .cfg)
@@ -497,6 +524,32 @@ namespace GTShaderMod
                 if (++found >= 15) break;
             }
             if (found == 0) D("Big objects: none (the sky is probably drawn as a skybox)");
+
+            // Cameras: a game can draw its sky with a separate camera
+            foreach (var c in Camera.allCameras)
+            {
+                if (c == null) continue;
+                D($"Camera '{c.name}': clear={c.clearFlags} depth={c.depth:0} enabled={c.enabled} mask={c.cullingMask} target={(c.targetTexture != null ? "texture" : "screen")} far={c.farClipPlane:0}");
+            }
+            D($"Ambient: mode={RenderSettings.ambientMode} sun='{(RenderSettings.sun != null ? RenderSettings.sun.name : "none")}'");
+
+            // Everything that surrounds you or is drawn as background, of ANY size (a sky sphere that follows your head is small)
+            int near = 0;
+            foreach (var r in FindObjectsByType<Renderer>(FindObjectsSortMode.None))
+            {
+                if (r == null || r is ParticleSystemRenderer || !r.enabled) continue;
+                var b = r.bounds;
+                float size = Mathf.Max(b.size.x, Mathf.Max(b.size.y, b.size.z));
+                bool around = cam != null && AroundCamera(b, size, cp);
+                bool bg = IsBackgroundQueue(r);
+                if (!bg && !(around && size >= 3f)) continue;
+                var m = r.sharedMaterial;
+                D($"Around/background: '{r.name}' (parent '{(r.transform.parent != null ? r.transform.parent.name : "-")}') size={size:0.0} around={around} background={bg} " +
+                  $"collider={(r.GetComponent<Collider>() != null)} layer={LayerMask.LayerToName(r.gameObject.layer)} mat='{(m != null ? m.name : "?")}' shader='{(m != null && m.shader != null ? m.shader.name : "?")}' queue={(m != null ? m.renderQueue : -1)} " +
+                  $"texture='{(m != null && m.mainTexture != null ? m.mainTexture.name : "none")}'");
+                if (++near >= 40) break;
+            }
+            if (near == 0) D("Around/background: nothing found");
         }
 
         static void SetSkyParams(Material m, Vector4 skyP, Vector4 tint, Texture tex, Vector4 sunDir)
@@ -554,6 +607,7 @@ namespace GTShaderMod
                 PlaySfx(Sfx.Click);
                 ScanSkyCandidates();
             }
+            if (skyScanStatus.Length > 0) GUILayout.Label(skyScanStatus + " The list is also in the log ([SkyScan] lines).", sMuted);
             if (skyCands.Count > 0)
             {
                 GUILayout.Label("Big objects near you. Press Hide on the one that is the sky (a sky style must be picked above).", sMuted);
