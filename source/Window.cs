@@ -10,7 +10,13 @@ namespace GTShaderMod
     // Windows border and maximize button to it while the game is in WINDOWED mode. It does nothing in fullscreen.
     public partial class Plugin
     {
-        internal ConfigEntry<bool> windowResizable;
+        internal ConfigEntry<bool> windowResizable, windowForce;
+        internal ConfigEntry<int> windowSize;
+        static readonly string[] WindowSizeNames = { "1280x720", "1600x900", "1920x1080", "2560x1440" };
+        static readonly int[] WindowW = { 1280, 1600, 1920, 2560 }, WindowH = { 720, 900, 1080, 1440 };
+        bool forceActive, haveOrigScreen;
+        int origW, origH, appliedSize = -1;
+        FullScreenMode origMode;
 
         delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
         [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc cb, IntPtr lParam);
@@ -33,6 +39,8 @@ namespace GTShaderMod
         void BindWindowConfig()
         {
             windowResizable = B("Window", "Resizable", true, "Add a resize border and maximize button to the game window (windowed mode only)");
+            windowForce     = B("Window", "Force Windowed", false, "Gorilla Tag starts fullscreen: switch it to a normal window so it can be resized");
+            windowSize      = B("Window", "Size", 1, "0 = 1280x720, 1 = 1600x900, 2 = 1920x1080, 3 = 2560x1440 (used when Force Windowed is on)");
         }
 
         IntPtr FindGameWindow()
@@ -57,6 +65,7 @@ namespace GTShaderMod
             nextWindowCheck = Time.unscaledTime + 2f;   // also re-applies after switching fullscreen <-> windowed
             try
             {
+                ApplyForcedWindow();
                 bool want = windowResizable.Value && Screen.fullScreenMode == FullScreenMode.Windowed;
                 if (gameHwnd == IntPtr.Zero) gameHwnd = FindGameWindow();
                 if (gameHwnd == IntPtr.Zero) { windowStatus = "Couldn't find the game window."; return; }
@@ -78,15 +87,43 @@ namespace GTShaderMod
                     Logger.LogInfo("Window: resize border removed");
                 }
                 windowStatus = !windowResizable.Value ? "Off."
-                    : Screen.fullScreenMode != FullScreenMode.Windowed ? "Waiting: the game is fullscreen. Switch it to windowed (Alt+Enter) and drag the window edge."
+                    : Screen.fullScreenMode != FullScreenMode.Windowed ? "Waiting: the game is fullscreen. Turn on \"Force windowed\" above."
                     : "On - drag the window edge or use the maximize button.";
             }
             catch (Exception e) { windowStatus = "Failed: " + e.Message; nextWindowCheck = Time.unscaledTime + 30f; }
         }
 
+        // The game is fullscreen by default. While "Force Windowed" is on, switch it to a window of the chosen size (once per
+        // change, so dragging the window edge isn't undone) and switch it back if the game forces fullscreen again.
+        void ApplyForcedWindow()
+        {
+            if (windowForce.Value)
+            {
+                int i = Mathf.Clamp(windowSize.Value, 0, WindowW.Length - 1);
+                bool notWindowed = Screen.fullScreenMode != FullScreenMode.Windowed;
+                if (notWindowed || i != appliedSize)
+                {
+                    if (!haveOrigScreen && notWindowed) { origW = Screen.width; origH = Screen.height; origMode = Screen.fullScreenMode; haveOrigScreen = true; }
+                    Screen.SetResolution(WindowW[i], WindowH[i], FullScreenMode.Windowed);
+                    appliedSize = i;
+                    forceActive = true;
+                    nextWindowCheck = Time.unscaledTime + 1f;   // let Unity finish switching before the border is added
+                    Logger.LogInfo($"Window: windowed {WindowW[i]}x{WindowH[i]}");
+                }
+            }
+            else if (forceActive)
+            {
+                forceActive = false;
+                appliedSize = -1;
+                if (haveOrigScreen) { Screen.SetResolution(origW, origH, origMode); haveOrigScreen = false; Logger.LogInfo("Window: back to " + origMode); }
+            }
+        }
+
         void DrawWindowSection()
         {
             Section("Window");
+            Toggle("Force windowed (game is fullscreen)", windowForce);
+            if (windowForce.Value) Choice("Window size", windowSize, WindowSizeNames);
             Toggle("Resizable window", windowResizable);
             GUILayout.Label(windowStatus.Length > 0 ? windowStatus : "...", sMuted);
         }
