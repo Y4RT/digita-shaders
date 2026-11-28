@@ -15,7 +15,7 @@ namespace GTShaderMod
     public partial class Plugin : BaseUnityPlugin
     {
         public const string GUID = "com.yourname.gtshadermod";
-        public const string VERSION = "0.9.16";
+        public const string VERSION = "0.9.17";
         public const string MODNAME = "DIGITA"; // name shown on the loading screen and menu
 
         // ---------------- Settings ----------------
@@ -142,7 +142,8 @@ namespace GTShaderMod
             foreach (ConfigEntryBase k in new ConfigEntryBase[] { menuKey, enabledCfg, freecamKey, showHint, showFps, useBundle, showIntro,
                                                                   themeIndex, windowOpacity, animSpeed, dragSmooth, soundsEnabled, soundVolume, activePresetName,
                                                                   qualityEnabled, renderScaleCfg, msaaCfg, shadowDistanceCfg, softShadowsCfg, hdrCfg, anisoCfg, perfLevel,
-                                                                  streamEnabled, streamKey, streamPriority, streamHideOverlay })
+                                                                  streamEnabled, streamKey, streamPriority, streamHideOverlay,
+                                                                  skyAuto, skyHideObjects, skyKeepObjects })
                 keepOnReset.Add(k);
 
             BuildBuiltinPresets();

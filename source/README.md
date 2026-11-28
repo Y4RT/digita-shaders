@@ -1,3 +1,15 @@
+# DIGITA 0.9.17 (find the game's sky model)
+
+The game's sky is a real model with a texture, and 0.9.16 only found it if its name said "sky". Now:
+- Auto-detect sky dome (Sky tab, on by default): hides a huge, roughly round model that surrounds you, has no collider and is
+  drawn from the inside (inside-out mesh, front faces culled, flipped scale or drawn as background), whatever it is called.
+  Map pieces have colliders, so they are left alone.
+- Scan for sky objects (Sky tab): lists the big objects near you (the ones around you with no collider come first). Press
+  Hide on the one that is the sky and it stays hidden (saved in the .cfg as Sky > Hide Objects); press Show to bring it back
+  (saved as Keep Objects). A sky style must be picked first. Objects are matched by name and only if they are 60 m or bigger.
+- Diagnostics now also say whether each big object has a collider.
+Rebuild the DLL only (the gtshader file does not change).
+
 # DIGITA 0.9.16 (hide Gorilla Tag's sky)
 
 Gorilla Tag draws its sky as objects, which covered the new sky. While a sky style is on, the mod now switches those

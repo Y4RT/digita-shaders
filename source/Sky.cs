@@ -23,8 +23,8 @@ namespace GTShaderMod
         internal ConfigEntry<string> skyImage;
         internal ConfigEntry<float> skyBrightness, skyRotation, skyBlend;
         internal ConfigEntry<Color> skyTint;
-        internal ConfigEntry<bool> raysEnabled, skyDebug, skyHideGame;
-        internal ConfigEntry<string> skyHideNames;
+        internal ConfigEntry<bool> raysEnabled, skyDebug, skyHideGame, skyAuto;
+        internal ConfigEntry<string> skyHideNames, skyHideObjects, skyKeepObjects;
         internal ConfigEntry<float> raysIntensity, raysLength;
         internal ConfigEntry<Color> raysColor;
 
@@ -73,6 +73,9 @@ namespace GTShaderMod
             skyDebug      = B("Sky", "Debug Sky Mask", false, "Paints everything the mod detects as sky pink (to check sky detection)");
             skyHideGame   = B("Sky", "Hide Game Sky", true, "Hide Gorilla Tag's own sky objects while a sky style is on");
             skyHideNames  = B("Sky", "Hide Names", "sky", "Comma-separated words. A big object whose name, material or shader contains one of them is hidden");
+            skyAuto       = B("Sky", "Auto Detect Dome", true, "Also hide a huge model around you that is drawn from the inside and has no collider (how a sky dome looks), whatever its name");
+            skyHideObjects = B("Sky", "Hide Objects", "", "Object names (separated by |) that are always hidden while a sky style is on. The Sky tab's Scan list fills this");
+            skyKeepObjects = B("Sky", "Keep Objects", "", "Object names (separated by |) that are never hidden. The Sky tab's Scan list fills this");
             RefreshSkyFiles();
         }
 
@@ -259,9 +262,11 @@ namespace GTShaderMod
             skyRescanNow = false;
             nextSkyScan = t + 2f;   // new map zones load their own sky, and the game may switch ours back on
 
-            if (hideWordsSrc != skyHideNames.Value)
+            if (hideWordsSrc != skyHideNames.Value || hideObjSrc != skyHideObjects.Value || keepObjSrc != skyKeepObjects.Value)
             {
                 hideWordsSrc = skyHideNames.Value;
+                hideObjSrc = skyHideObjects.Value;
+                keepObjSrc = skyKeepObjects.Value;
                 var w = new List<string>();
                 foreach (var part in (hideWordsSrc ?? "").Split(','))
                 {
@@ -269,26 +274,165 @@ namespace GTShaderMod
                     if (x.Length > 0) w.Add(x);
                 }
                 hideWords = w.ToArray();
-                RestoreGameSky();   // the word list changed: start over
+                hideObjSet = ParseNames(hideObjSrc);
+                keepObjSet = ParseNames(keepObjSrc);
+                RestoreGameSky();   // a list changed: start over
             }
-            if (hideWords.Length == 0) return;
+
+            var cam = PlayerCamera();
+            bool haveCam = cam != null;
+            Vector3 cp = haveCam ? cam.transform.position : Vector3.zero;
 
             foreach (var r in FindObjectsByType<Renderer>(FindObjectsSortMode.None))
             {
                 if (r == null || r is ParticleSystemRenderer) continue;
                 if (hiddenSkySet.Contains(r)) { if (r.enabled) r.enabled = false; continue; }
                 if (!r.enabled) continue;
-                if (r.name.StartsWith("GTShaderMod")) continue;   // our own weather/clouds
                 var b = r.bounds;
-                if (Mathf.Max(b.size.x, Mathf.Max(b.size.y, b.size.z)) < MinSkySize) continue;
-                if (!IsSkyObject(r)) continue;
+                float size = Mathf.Max(b.size.x, Mathf.Max(b.size.y, b.size.z));
+                if (size < ListedMinSize) continue;
+                string lname = r.name.ToLowerInvariant();
+                if (lname.StartsWith("gtshadermod")) continue;   // our own weather/clouds
+                if (keepObjSet.Contains(lname)) continue;
+
+                string why = null;
+                if (hideObjSet.Contains(lname)) why = "on your hide list";
+                else if (size >= MinSkySize && hideWords.Length > 0 && IsSkyObject(r)) why = "name/material says sky";
+                else if (skyAuto.Value && haveCam && LooksLikeSkyDome(r, b, size, cp)) why = "looks like a sky dome";
+                if (why == null) continue;
+
                 r.enabled = false;
                 hiddenSky.Add(r);
                 hiddenSkySet.Add(r);
                 var m = r.sharedMaterial;
-                hiddenSkyNames.Add($"{r.name} ({(m != null ? m.name : "no material")})");
-                Logger.LogInfo($"Sky: hiding game sky object '{r.name}' size={Mathf.Max(b.size.x, Mathf.Max(b.size.y, b.size.z)):0} material='{(m != null ? m.name : "?")}'");
+                hiddenSkyNames.Add($"{r.name} ({(m != null ? m.name : "no material")}, {why})");
+                Logger.LogInfo($"Sky: hiding game sky object '{r.name}' size={size:0} material='{(m != null ? m.name : "?")}' because: {why}");
             }
+        }
+
+        // ---- finding a sky dome without relying on its name ----
+        // A sky dome is: huge, roughly round (not a flat ground plane), the player is inside it, nothing can collide with it,
+        // and it is seen from the inside (inside-out mesh, front faces culled, flipped scale or drawn as background).
+        const float ListedMinSize = 60f;       // objects on your hide list must be at least this big (so a small "Cube" is never hit by name)
+        const float AutoMinSize = 200f;        // auto-detected domes must be at least this big
+        HashSet<string> hideObjSet = new HashSet<string>(), keepObjSet = new HashSet<string>();
+        string hideObjSrc, keepObjSrc;
+        readonly Dictionary<int, bool> inwardCache = new Dictionary<int, bool>();
+
+        static HashSet<string> ParseNames(string src)
+        {
+            var set = new HashSet<string>();
+            foreach (var p in (src ?? "").Split('|'))
+            {
+                string x = p.Trim().ToLowerInvariant();
+                if (x.Length > 0) set.Add(x);
+            }
+            return set;
+        }
+
+        bool LooksLikeSkyDome(Renderer r, Bounds b, float size, Vector3 camPos)
+        {
+            if (size < AutoMinSize) return false;
+            Vector3 e = b.size;
+            if (Mathf.Min(e.x, Mathf.Min(e.y, e.z)) < size * 0.2f) return false;   // flat ground / long thin things aren't a dome
+            var wide = b; wide.Expand(size * 0.1f);
+            if (!wide.Contains(camPos)) return false;                              // the player must be inside it
+            if (r.GetComponent<Collider>() != null) return false;                  // map pieces have colliders, the sky doesn't
+
+            Vector3 sc = r.transform.lossyScale;
+            if (sc.x * sc.y * sc.z < 0f) return true;                              // flipped inside-out
+            foreach (var m in r.sharedMaterials)
+            {
+                if (m == null) continue;
+                if (m.HasProperty("_Cull") && Mathf.Approximately(m.GetFloat("_Cull"), 1f)) return true;   // front faces culled = seen from inside
+                if (m.renderQueue <= 1000) return true;                                                       // drawn as background
+                string sn = m.shader != null ? m.shader.name.ToLowerInvariant() : "";
+                if (sn.Contains("skybox") || sn.Contains("panorama") || sn.Contains("cubemap") || sn.Contains("horizon")) return true;
+            }
+            return MeshFacesInward(r, b.center);
+        }
+
+        // true when most of the mesh's surface faces its own centre (needs a readable mesh)
+        bool MeshFacesInward(Renderer r, Vector3 center)
+        {
+            int id = r.GetInstanceID();
+            if (inwardCache.TryGetValue(id, out bool cached)) return cached;
+            bool res = false;
+            try
+            {
+                var mf = r.GetComponent<MeshFilter>();
+                var mesh = mf != null ? mf.sharedMesh : null;
+                if (mesh != null && mesh.isReadable)
+                {
+                    var vs = mesh.vertices; var ns = mesh.normals;
+                    if (vs.Length > 0 && ns.Length == vs.Length)
+                    {
+                        int step = Mathf.Max(1, vs.Length / 300), n = 0, inward = 0;
+                        var t = r.transform;
+                        for (int i = 0; i < vs.Length; i += step)
+                        {
+                            Vector3 p = t.TransformPoint(vs[i]);
+                            Vector3 nrm = t.TransformDirection(ns[i]);
+                            if (Vector3.Dot(nrm, center - p) > 0f) inward++;
+                            n++;
+                        }
+                        res = n > 0 && inward >= n * 0.7f;
+                    }
+                }
+            }
+            catch { }
+            inwardCache[id] = res;
+            return res;
+        }
+
+        // ---- the Scan list in the Sky tab ----
+        class SkyCand { public Renderer r; public string name, info; public bool around; public float size; }
+        readonly List<SkyCand> skyCands = new List<SkyCand>();
+
+        void ScanSkyCandidates()
+        {
+            skyCands.Clear();
+            var cam = PlayerCamera();
+            Vector3 cp = cam != null ? cam.transform.position : Vector3.zero;
+            foreach (var r in FindObjectsByType<Renderer>(FindObjectsSortMode.None))
+            {
+                if (r == null || r is ParticleSystemRenderer) continue;
+                if (!r.enabled && !hiddenSkySet.Contains(r)) continue;
+                if (r.name.StartsWith("GTShaderMod")) continue;
+                var b = r.bounds;
+                float size = Mathf.Max(b.size.x, Mathf.Max(b.size.y, b.size.z));
+                if (size < ListedMinSize) continue;
+                var wide = b; wide.Expand(size * 0.1f);
+                bool around = cam != null && wide.Contains(cp);
+                var m = r.sharedMaterial;
+                bool col = r.GetComponent<Collider>() != null;
+                skyCands.Add(new SkyCand
+                {
+                    r = r, name = r.name, size = size, around = around,
+                    info = $"{size:0} m  ·  {(around ? "around you" : "nearby")}  ·  {(col ? "has collider" : "no collider")}  ·  {(m != null && m.shader != null ? m.shader.name : "?")}"
+                });
+            }
+            // objects around you without a collider first (most likely the sky), then by size
+            skyCands.Sort((a, c) =>
+            {
+                int ka = (a.around ? 2 : 0) + (a.info.Contains("no collider") ? 1 : 0);
+                int kc = (c.around ? 2 : 0) + (c.info.Contains("no collider") ? 1 : 0);
+                return ka != kc ? kc.CompareTo(ka) : c.size.CompareTo(a.size);
+            });
+            if (skyCands.Count > 12) skyCands.RemoveRange(12, skyCands.Count - 12);
+        }
+
+        // Hide or show every object with this name from now on (remembered in the .cfg)
+        void ToggleSkyObject(string name, bool currentlyHidden)
+        {
+            var hide = ParseNames(skyHideObjects.Value);
+            var keep = ParseNames(skyKeepObjects.Value);
+            string n = name.ToLowerInvariant();
+            if (currentlyHidden) { hide.Remove(n); keep.Add(n); }
+            else { keep.Remove(n); hide.Add(n); }
+            skyHideObjects.Value = string.Join("|", hide);
+            skyKeepObjects.Value = string.Join("|", keep);
+            skyRescanNow = true;
         }
 
         bool IsSkyObject(Renderer r)
@@ -349,7 +493,7 @@ namespace GTShaderMod
                 if (size < 300f) continue;
                 var m = r.sharedMaterial;
                 D($"Big object: '{r.name}' (parent '{(r.transform.parent != null ? r.transform.parent.name : "-")}') size={size:0} aroundCamera={b.Contains(cp)} " +
-                  $"layer={LayerMask.LayerToName(r.gameObject.layer)} shader='{(m != null && m.shader != null ? m.shader.name : "?")}' queue={(m != null ? m.renderQueue : -1)}");
+                  $"collider={(r.GetComponent<Collider>() != null)} layer={LayerMask.LayerToName(r.gameObject.layer)} shader='{(m != null && m.shader != null ? m.shader.name : "?")}' queue={(m != null ? m.renderQueue : -1)}");
                 if (++found >= 15) break;
             }
             if (found == 0) D("Big objects: none (the sky is probably drawn as a skybox)");
@@ -403,6 +547,32 @@ namespace GTShaderMod
             Toggle("Hide Gorilla Tag's sky", skyHideGame);
             if (skyHideGame.Value && skyStyle.Value > 0)
                 GUILayout.Label(hiddenSky.Count > 0 ? $"Hiding {hiddenSky.Count} game sky object(s)." : "No game sky objects found yet - run diagnostics and send the log.", hiddenSky.Count > 0 ? sStatusOk : sMuted);
+            Toggle("Auto-detect sky dome", skyAuto);
+            GUILayout.Label("Finds a huge round model around you with no collider that is drawn from the inside - how a sky dome looks - whatever it is called.", sMuted);
+            if (GUILayout.Button("Scan for sky objects", sButton, GUILayout.Height(30)))
+            {
+                PlaySfx(Sfx.Click);
+                ScanSkyCandidates();
+            }
+            if (skyCands.Count > 0)
+            {
+                GUILayout.Label("Big objects near you. Press Hide on the one that is the sky (a sky style must be picked above).", sMuted);
+                foreach (var c in skyCands)
+                {
+                    bool isHidden = c.r != null && hiddenSkySet.Contains(c.r);
+                    GUILayout.BeginHorizontal();
+                    GUILayout.BeginVertical();
+                    GUILayout.Label(c.name, sLabel);
+                    GUILayout.Label(c.info, sMuted);
+                    GUILayout.EndVertical();
+                    if (GUILayout.Button(isHidden ? "Show" : "Hide", sButton, GUILayout.Width(70), GUILayout.Height(30)))
+                    {
+                        PlaySfx(Sfx.Click);
+                        ToggleSkyObject(c.name, isHidden);
+                    }
+                    GUILayout.EndHorizontal();
+                }
+            }
             Toggle("Debug: show sky mask", skyDebug);
             GUILayout.Label("Pink = what the mod sees as sky. If the sky stays dark grey, the map's sky can't be detected - run diagnostics and send the log.", sMuted);
 
