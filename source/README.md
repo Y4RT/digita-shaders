@@ -1,7 +1,7 @@
-# DIGITA 0.9.21 (forced windowed; includes 0.9.20: resizable window, .apng and video skies)
+# DIGITA 0.9.22 (windowed fix, shorter labels; 0.9.21 forced windowed; includes 0.9.20: resizable window, .apng and video skies)
 
 - Camera tab > Window > "Force windowed" (off by default): Gorilla Tag starts fullscreen, so this switches it to a normal
-  window (1280x720 / 1600x900 / 1920x1080 / 2560x1440) and back to fullscreen when you turn it off. The size is applied
+  window (720p / 900p / 1080p / 1440p; if Unity ignores the request the mod restyles the window itself) and back to fullscreen when you turn it off. The size is applied
   when you change it, so dragging the window edge afterwards is not undone.
 - Camera tab > Window > "Resizable window" (on by default): adds a resize border and maximize button to the game window.
   Works in WINDOWED mode only (use Force windowed). Re-applied automatically after mode changes.
