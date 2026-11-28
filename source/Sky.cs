@@ -127,13 +127,15 @@ namespace GTShaderMod
                 foreach (var f in Directory.GetFiles(SkyDir))
                 {
                     string ext = Path.GetExtension(f).ToLowerInvariant();
-                    if (ext == ".png" || ext == ".jpg" || ext == ".jpeg") skyFiles.Add(Path.GetFileName(f));
+                    if (ext == ".png" || ext == ".apng" || ext == ".jpg" || ext == ".jpeg" || IsVideoExt(ext)) skyFiles.Add(Path.GetFileName(f));
                 }
                 skyFiles.Sort(StringComparer.OrdinalIgnoreCase);
             }
             catch (Exception e) { Logger.LogWarning("Sky folder: " + e.Message); }
             if (skyImage != null && skyImage.Value == "" && skyFiles.Count > 0) skyImage.Value = skyFiles[0];
         }
+
+        static bool IsVideoExt(string ext) => ext == ".mp4" || ext == ".webm" || ext == ".mov" || ext == ".m4v" || ext == ".avi" || ext == ".wmv";
 
         static MethodInfo loadImageMethod;
         static bool loadImageResolved;
@@ -158,24 +160,123 @@ namespace GTShaderMod
             if (want == skyTexName) return;
             skyTexName = want;
             if (skyTex != null) { Destroy(skyTex); skyTex = null; }
-            if (want == "") { skyImageStatus = "No images in the skies folder yet."; return; }
+            StopSkyVideo();
+            if (want == "") { skyImageStatus = "No images or videos in the skies folder yet."; return; }
 
             string path = Path.Combine(SkyDir, want);
             try
             {
                 if (!File.Exists(path)) { skyImageStatus = "File not found: " + want; return; }
+                if (IsVideoExt(Path.GetExtension(path).ToLowerInvariant())) { StartSkyVideo(path, want); return; }
                 var tex = new Texture2D(2, 2, TextureFormat.RGBA32, false);   // no mipmaps = no seam where the image wraps
-                if (!LoadImageInto(tex, File.ReadAllBytes(path))) { Destroy(tex); skyImageStatus = "Couldn't read " + want + " (PNG or JPG only)"; return; }
+                byte[] bytes = File.ReadAllBytes(path);
+                if (!LoadImageInto(tex, bytes)) { Destroy(tex); skyImageStatus = "Couldn't read " + want + " (PNG, APNG, JPG or a video)"; return; }
+                bool animated = IndexOf(bytes, new byte[] { (byte)'a', (byte)'c', (byte)'T', (byte)'L' }) > 0;
                 tex.wrapModeU = TextureWrapMode.Repeat;
                 tex.wrapModeV = TextureWrapMode.Clamp;
                 tex.filterMode = FilterMode.Bilinear;
                 tex.name = "DigitaSky_" + want;
                 skyTex = tex;
                 skyTexAvg = AverageColor(tex);
-                skyImageStatus = $"{want}  ({tex.width}x{tex.height})" + (Mathf.Abs(tex.width - tex.height * 2) > tex.height / 4 ? " - not 2:1, may look stretched" : "");
+                skyImageStatus = $"{want}  ({tex.width}x{tex.height})" + (Mathf.Abs(tex.width - tex.height * 2) > tex.height / 4 ? " - not 2:1, may look stretched" : "")
+                    + (animated ? " - animated PNG: only the first frame can be shown, use an .mp4/.webm for a moving sky" : "");
                 Logger.LogInfo("Sky: loaded " + path);
             }
             catch (Exception e) { skyImageStatus = "Error loading " + want + ": " + e.Message; Logger.LogWarning("Sky: " + skyImageStatus); }
+        }
+
+
+        // ---------------- video skies ----------------
+        // Uses Unity's VideoPlayer, found by reflection (UnityEngine.VideoModule), so the mod still builds without that
+        // module referenced. The video is muted, loops, and plays into a RenderTexture that the sky shader samples like
+        // a 360 image. Use an equirectangular (2:1) .mp4 (H.264) or .webm.
+        Component skyVideo;
+        RenderTexture skyVideoRT;
+        string skyVideoName = "";
+        float skyVideoStart;
+        bool skyVideoPlaying;
+
+        // position of pat within the first 4 KB of data (the APNG "acTL" chunk sits right after the header), or -1
+        static int IndexOf(byte[] data, byte[] pat)
+        {
+            int end = Math.Min(data.Length, 4096) - pat.Length;
+            for (int i = 0; i <= end; i++)
+            {
+                int j = 0;
+                while (j < pat.Length && data[i + j] == pat[j]) j++;
+                if (j == pat.Length) return i;
+            }
+            return -1;
+        }
+
+        Texture ActiveSkyTex => skyVideoPlaying && skyVideoRT != null ? (Texture)skyVideoRT : skyTex;
+
+        void StartSkyVideo(string path, string name)
+        {
+            var vt = Type.GetType("UnityEngine.Video.VideoPlayer, UnityEngine.VideoModule");
+            if (vt == null) { skyImageStatus = "This game build has no video support (UnityEngine.VideoModule is missing). Use a PNG/JPG."; return; }
+            try
+            {
+                var go = new GameObject("GTShaderMod_SkyVideo") { hideFlags = HideFlags.HideAndDontSave };
+                DontDestroyOnLoad(go);
+                var vp = go.AddComponent(vt);
+                bool ok = SetMember(vp, "playOnAwake", false);
+                ok &= SetMember(vp, "source", 1);                       // VideoSource.Url
+                ok &= SetMember(vp, "url", new Uri(path).AbsoluteUri);
+                ok &= SetMember(vp, "isLooping", true);
+                SetMember(vp, "audioOutputMode", 0);                    // muted
+                SetMember(vp, "skipOnDrop", true);
+                SetMember(vp, "aspectRatio", 5);                        // Stretch: fill the whole texture
+                SetMember(vp, "renderMode", 2);                         // RenderTexture
+                if (!ok) { Destroy(go); skyImageStatus = "Video player settings not found in this Unity version."; return; }
+                skyVideo = vp;
+                skyVideoName = name;
+                skyVideoStart = Time.unscaledTime;
+                skyVideoPlaying = false;
+                vt.GetMethod("Prepare", Type.EmptyTypes).Invoke(vp, null);
+                skyImageStatus = name + " - loading video...";
+                Logger.LogInfo("Sky: opening video " + path);
+            }
+            catch (Exception e) { StopSkyVideo(); skyImageStatus = "Video error: " + (e.InnerException ?? e).Message; Logger.LogWarning("Sky: " + skyImageStatus); }
+        }
+
+        // per frame while a video sky is selected: waits for the video to be ready, then points it at a RenderTexture
+        void UpdateSkyVideo()
+        {
+            if (skyVideo == null || skyVideoPlaying) return;
+            try
+            {
+                object prepared = GetMember(skyVideo, "isPrepared");
+                if (prepared is bool b && b)
+                {
+                    int w = 2048, h = 1024;
+                    object ow = GetMember(skyVideo, "width"), oh = GetMember(skyVideo, "height");
+                    if (ow != null && oh != null) { w = Mathf.Clamp(Convert.ToInt32(ow), 16, 4096); h = Mathf.Clamp(Convert.ToInt32(oh), 16, 4096); }
+                    skyVideoRT = new RenderTexture(w, h, 0, RenderTextureFormat.ARGB32) { name = "DigitaSkyVideo", useMipMap = false, wrapModeU = TextureWrapMode.Repeat, wrapModeV = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+                    skyVideoRT.Create();
+                    SetMember(skyVideo, "targetTexture", skyVideoRT);
+                    skyVideo.GetType().GetMethod("Play", Type.EmptyTypes).Invoke(skyVideo, null);
+                    skyVideoPlaying = true;
+                    skyTexAvg = new Color(0.5f, 0.6f, 0.8f);
+                    skyImageStatus = $"{skyVideoName}  (video {w}x{h})" + (Mathf.Abs(w - h * 2) > h / 4 ? " - not 2:1, may look stretched" : "");
+                    Logger.LogInfo("Sky: video playing " + skyVideoName);
+                }
+                else if (Time.unscaledTime - skyVideoStart > 15f)
+                {
+                    skyImageStatus = "Couldn't play " + skyVideoName + ". Windows can usually play H.264 .mp4 and VP8/VP9 .webm - try re-encoding it as H.264 .mp4.";
+                    Logger.LogWarning("Sky: " + skyImageStatus);
+                    StopSkyVideo(false);
+                }
+            }
+            catch (Exception e) { skyImageStatus = "Video error: " + (e.InnerException ?? e).Message; Logger.LogWarning("Sky: " + skyImageStatus); StopSkyVideo(false); }
+        }
+
+        void StopSkyVideo(bool resetName = true)
+        {
+            if (skyVideo != null) { try { Destroy(skyVideo.gameObject); } catch { } skyVideo = null; }
+            if (skyVideoRT != null) { skyVideoRT.Release(); Destroy(skyVideoRT); skyVideoRT = null; }
+            skyVideoPlaying = false;
+            skyVideoName = "";
         }
 
         static Color AverageColor(Texture2D t)
@@ -197,8 +298,9 @@ namespace GTShaderMod
         {
             int style = Mathf.Clamp(skyStyle.Value, 0, SkyStyleNames.Length - 1);
             bool skyOn = master && style > 0;
-            if (skyOn) EnsureSkyTexture();
-            if (style == SkyCustom && skyTex == null) skyOn = false;
+            if (skyOn) { EnsureSkyTexture(); UpdateSkyVideo(); }
+            else if (skyVideo != null) StopSkyVideo();   // sky switched off: stop decoding the video
+            if (style == SkyCustom && ActiveSkyTex == null) skyOn = false;
             bool early = skyOn && skyLayer.Value == 0 && skyFeature != null;
             bool late = skyOn && !early;
             bool rays = master && raysEnabled.Value && raysIntensity.Value > 0.001f;
@@ -210,7 +312,7 @@ namespace GTShaderMod
             var skyP = new Vector4(skyOn ? style : 0f, skyBrightness.Value, skyRotation.Value * Mathf.Deg2Rad, Mathf.Clamp01(skyBlend.Value));
             Color tint = skyTint.Value;
             var tintV = new Vector4(tint.r, tint.g, tint.b, late ? 1f : 0f);
-            Texture tex = skyTex != null ? (Texture)skyTex : Texture2D.blackTexture;
+            Texture tex = ActiveSkyTex != null ? ActiveSkyTex : Texture2D.blackTexture;
             int pl = Mathf.Clamp(PerfLevelNow, 0, 2);
             var raysV = new Vector4(rays ? raysIntensity.Value : 0f, Mathf.Clamp(raysLength.Value, 0.1f, 1f), raySteps[pl], dbg ? 1f : 0f);
             Color rc = raysColor.Value;
@@ -612,7 +714,7 @@ namespace GTShaderMod
                     int i = Mathf.Max(0, skyFiles.IndexOf(skyImage.Value));
                     skyImage.Value = skyFiles[(i + d2 + skyFiles.Count) % skyFiles.Count];
                 }
-                if (skyImageStatus.Length > 0) GUILayout.Label(skyImageStatus, skyTex != null ? sStatusOk : sMuted);
+                if (skyImageStatus.Length > 0) GUILayout.Label(skyImageStatus, ActiveSkyTex != null ? sStatusOk : sMuted);
                 if (GUILayout.Button("Refresh image list", sButton, GUILayout.Height(30)))
                 {
                     PlaySfx(Sfx.Click);
@@ -620,7 +722,7 @@ namespace GTShaderMod
                     skyTexName = "\0";   // reload even if the name didn't change
                     applyPending = true;
                 }
-                GUILayout.Label("Put 360 panorama .png/.jpg files (2:1, like 4096x2048) in BepInEx\\plugins\\GTShaderMod\\skies", sMuted);
+                GUILayout.Label("Put 360 panorama images (.png .apng .jpg) or videos (.mp4 H.264, .webm), 2:1 like 4096x2048, in BepInEx\\plugins\\GTShaderMod\\skies", sMuted);
             }
 
             Slider("Brightness", skyBrightness, 0f, 3f);

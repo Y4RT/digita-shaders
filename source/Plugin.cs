@@ -15,7 +15,7 @@ namespace GTShaderMod
     public partial class Plugin : BaseUnityPlugin
     {
         public const string GUID = "com.yourname.gtshadermod";
-        public const string VERSION = "0.9.19";
+        public const string VERSION = "0.9.20";
         public const string MODNAME = "DIGITA"; // name shown on the loading screen and menu
 
         // ---------------- Settings ----------------
@@ -137,6 +137,7 @@ namespace GTShaderMod
             BindWeatherConfig();
             BindStormConfig();
             BindStreamConfig();
+            BindWindowConfig();
             BindSkyConfig();
 
             foreach (ConfigEntryBase k in new ConfigEntryBase[] { menuKey, enabledCfg, freecamKey, showHint, showFps, useBundle, showIntro,
@@ -370,6 +371,7 @@ namespace GTShaderMod
             UpdatePerfTest();
             if (Keys.Down(menuKey.Value.MainKey)) ToggleMenu();
             UpdateFreecam();
+            UpdateWindow();
             UpdateStream();
             CrumbOnce("Update: freecam ok");
             UpdateDiagnostics();
@@ -520,7 +522,7 @@ namespace GTShaderMod
                     e.BoxedValue = e.DefaultValue;
         }
 
-        void OnApplicationQuit() { StreamQuit(); Config.Save(); }
+        void OnApplicationQuit() { StreamQuit(); StopSkyVideo(); Config.Save(); }
 
         void OnDestroy()
         {

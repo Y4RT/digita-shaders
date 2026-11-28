@@ -790,6 +790,8 @@ namespace GTShaderMod
             Section("Debug");
             if (GUILayout.Button("Run diagnostics (writes to log)", sButton, GUILayout.Height(30))) { PlaySfx(Sfx.Click); RunDiagnostics(); }
 
+            DrawWindowSection();
+
             DrawStreamSection();
 
             DrawPerfSection();

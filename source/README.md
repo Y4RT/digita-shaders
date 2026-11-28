@@ -1,3 +1,14 @@
+# DIGITA 0.9.20 (resizable window, .apng and video skies)
+
+- Camera tab > Window > "Resizable window" (on by default): adds a resize border and maximize button to the game window.
+  Works in WINDOWED mode only (Alt+Enter if the game is fullscreen). Re-applied automatically after mode changes.
+- Sky > Custom image: .apng files are now listed (before, only .png/.jpg were). An animated PNG shows its FIRST frame only;
+  the status line says so. For a moving sky use a video.
+- Sky > Custom image: .mp4 (H.264), .webm, .mov, .m4v, .avi, .wmv in the skies folder now play as a looping, muted 360 sky.
+  Use a 2:1 (equirectangular) video, 4096x2048 max (2048x1024 is much lighter on FPS). Needs the game to have Unity's
+  video module; if it doesn't, the Sky tab says so.
+Rebuild the DLL only (new file: Window.cs).
+
 # DIGITA 0.9.19 (sky not detected with "Game sky")
 
 The log showed Sky style = "Game sky". The game's sky is "Standard Sky", a 700 m dome around you that writes depth, so the
